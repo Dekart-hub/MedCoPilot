@@ -1,0 +1,6 @@
+{
+  "name": "synthetic-icd10cm-smoke",
+  "code_system": "icd10cm",
+  "revision": "1",
+  "note": "Fully synthetic formulations against tests/fixtures/icd_catalog.json; no patient data."
+}
