@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -29,11 +30,10 @@ class Settings(BaseSettings):
     vllm_api_key: str | None = None
     model_id: str | None = None
 
-    # NLI groundedness confidence scorer (T12). Off by default so the plain
-    # extractor never triggers a tokenizer download; opt in with the flag or by
-    # passing an explicit scorer. Prompt/tokenizer overrides fall back to the
-    # MedGemma defaults wired in ``infra.nli``.
-    nli_confidence_enabled: bool = False
+    # NLI groundedness confidence scorer (T12). Enabled by default for vLLM;
+    # opt out for LM Studio or environments that cannot load the configured
+    # tokenizer. Prompt/tokenizer overrides fall back to the MedGemma defaults.
+    nli_confidence_enabled: bool = True
     nli_tokenizer_id: str | None = None
     nli_prompt: str | None = None
     nli_prompt_suffix: str | None = None
@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     # Path to the mock EHR's ``patient_id -> context`` JSON. Unset ⇒ the bundled
     # fixture wired by ``infra.ehr.build_ehr_client``.
     ehr_mock_path: Path | None = None
+    ehr_context_source: Literal["mock", "fhir"] = "mock"
+    ehr_context_max_chars: int = 12_000
 
     fhir_base_url: str = "http://localhost:8080/fhir"
     fhir_identifier_system: str = "urn:medcopilot:ehr-publication"

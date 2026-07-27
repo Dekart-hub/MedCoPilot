@@ -38,13 +38,20 @@ jobs:
         run: uv sync
 
       - name: Ruff lint
-        run: uv run ruff check src tests
+        run: >-
+          uv run ruff check src tests ui
+          scripts/preflight_openai_model.py scripts/demo_workflow_smoke.py
 
       - name: Ruff format check
-        run: uv run ruff format --check src tests
+        run: >-
+          uv run ruff format --check src tests ui
+          scripts/preflight_openai_model.py scripts/demo_workflow_smoke.py
 
       - name: Type check
         run: uv run mypy
 
       - name: Tests
         run: uv run pytest -q || [ $? -eq 5 ]
+
+      - name: Demo UI tests
+        run: uv run --group demo pytest -q tests/test_streamlit_ui.py

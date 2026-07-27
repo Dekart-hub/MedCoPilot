@@ -254,6 +254,38 @@ def _update_coded_note(context: EditContext) -> list[OperationSpec]:
     ]
 
 
+def _append_plan_to_coded_note(context: EditContext) -> list[OperationSpec]:
+    current = context.correction.notes[0]
+    assessment = [
+        ProposedClaim(text=claim.text, citations=list(claim.citations))
+        for claim in current.assessment
+    ]
+    plan = [ProposedClaim(text="Spend more time in fresh air.", citations=[_turn_of(context)])]
+    return [
+        UpdateNoteOperation(
+            target_note_id=current.id,
+            content=ProposedNote(assessment=assessment, plan=plan),
+        )
+    ]
+
+
+def _append_to_existing_plan(context: EditContext) -> list[OperationSpec]:
+    current = context.correction.notes[1]
+    plan = [
+        *[
+            ProposedClaim(text=claim.text, citations=list(claim.citations))
+            for claim in current.plan
+        ],
+        ProposedClaim(text="Spend more time in fresh air.", citations=[_turn_of(context)]),
+    ]
+    return [
+        UpdateNoteOperation(
+            target_note_id=current.id,
+            content=ProposedNote(plan=plan),
+        )
+    ]
+
+
 def _update0_delete1(context: EditContext) -> list[OperationSpec]:
     return [*_update_coded_note(context), DeleteNoteOperation(context.correction.notes[1].id)]
 
@@ -292,6 +324,20 @@ def test_get_proposal_shows_before_and_proposed_diff() -> None:
     assert operation["proposed"]["sections"]["assessment"][0]["text"] == (
         "Tension-type headache, chronic."
     )
+    assert operation["proposed"]["sections"]["assessment"][0]["icd"] is None
+
+
+def test_proposed_update_shows_the_icd_that_acceptance_will_preserve() -> None:
+    client = _client(_append_plan_to_coded_note)
+    report_id = _seed(client)
+    _start(client, report_id)
+
+    operation = _propose(client, report_id).json()["operations"][0]
+
+    before = operation["before"]["sections"]["assessment"][0]
+    proposed = operation["proposed"]["sections"]["assessment"][0]
+    assert before["icd"]["code"] == _ICD.code
+    assert proposed["icd"] == before["icd"]
 
 
 def test_accepted_operation_is_applied_to_the_correction() -> None:
@@ -306,6 +352,21 @@ def test_accepted_operation_is_applied_to_the_correction() -> None:
     assert len(notes) == 3
     assert notes[-1]["source_note_id"] is None
     assert notes[-1]["sections"]["plan"][0]["text"] == "Return if symptoms worsen."
+
+
+def test_accepted_append_keeps_the_existing_plan_claim() -> None:
+    client = _client(_append_to_existing_plan)
+    report_id = _seed(client)
+    _start(client, report_id)
+    proposal = _propose(client, report_id).json()
+
+    _decide(client, report_id, proposal["id"], proposal["operations"][0]["id"], "accept")
+
+    notes = client.get(f"/reports/{report_id}/correction").json()["notes"]
+    assert [claim["text"] for claim in notes[1]["sections"]["plan"]] == [
+        "Rest.",
+        "Spend more time in fresh air.",
+    ]
 
 
 def test_rejected_operation_leaves_the_correction_unchanged() -> None:

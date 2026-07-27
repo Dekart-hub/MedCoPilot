@@ -49,6 +49,7 @@ class Fixture:
     turns: list[tuple[str, str]]
     # Each note is section -> list of (text, 1-based turn number it cites).
     notes: list[dict[str, list[tuple[str, int]]]] = field(default_factory=list)
+    expected_plan_phrases: tuple[str, ...] = ()
 
     def dialogue(self) -> Dialogue:
         dialogue = Dialogue.start()
@@ -108,6 +109,25 @@ FIXTURES: list[Fixture] = [
             }
         ],
     ),
+    Fixture(
+        name="append-fresh-air-to-plan",
+        patient_id="P001",
+        request="In Note 1 add to Plan for patient to spend more time on fresh air.",
+        turns=[
+            ("patient", "I have been staying indoors while recovering."),
+            (
+                "doctor",
+                "Continue the current treatment and spend more time in fresh air.",
+            ),
+        ],
+        notes=[
+            {
+                "subjective": [("The patient has been staying indoors while recovering.", 1)],
+                "plan": [("Continue the current treatment.", 2)],
+            }
+        ],
+        expected_plan_phrases=("continue the current treatment", "fresh air"),
+    ),
 ]
 
 
@@ -158,6 +178,22 @@ def _validate_claim(claim: ProposedClaim, label: str, turn_ids: set[DialogueTurn
     ]
 
 
+def _validate_expected_plan(draft: ProposalDraft, phrases: tuple[str, ...]) -> list[str]:
+    if not phrases:
+        return []
+    proposed_plan = " ".join(
+        claim.text
+        for operation in draft.operations
+        if not isinstance(operation, DeleteNoteOperation)
+        for claim in operation.content.plan
+    ).casefold()
+    return [
+        f"proposal Plan misses expected phrase {phrase!r}"
+        for phrase in phrases
+        if phrase.casefold() not in proposed_plan
+    ]
+
+
 def _kind(operation: OperationSpec) -> str:
     if isinstance(operation, DeleteNoteOperation):
         return "delete"
@@ -185,7 +221,10 @@ async def _check(agent: SoapEditAgent, fixture: Fixture) -> bool:
         return False
     note_ids = {note.id for note in correction.notes}
     turn_ids = {turn.id for turn in dialogue.turns}
-    failures = _validate(draft, note_ids, turn_ids)
+    failures = [
+        *_validate(draft, note_ids, turn_ids),
+        *_validate_expected_plan(draft, fixture.expected_plan_phrases),
+    ]
     kinds = ", ".join(_kind(operation) for operation in draft.operations)
     print(f"operations: {len(draft.operations)} [{kinds}] via {draft.model_id}")
     if failures:

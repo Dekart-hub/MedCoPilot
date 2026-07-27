@@ -32,21 +32,38 @@ make check            # ruff check + mypy + pytest
 ```
 
 Individual targets are also available: `make lint`, `make format`,
-`make typecheck`, `make test`.
+`make typecheck`, `make test`. The optional Streamlit dependency and its AppTest
+suite stay isolated behind `make demo-test`.
 
 ## Demo UI
 
 `ui/app.py` is a small [Streamlit](https://streamlit.io/) app for exercising the
-service by hand. It has two tabs — **SOAP extraction** and **Correction
-workflow** — and is a **demo only** (out of scope for every DoD): a thin HTTP
-client over the REST API, kept in its own optional `demo` dependency group so
-the core install and the production image stay lean. It imports nothing from
-`src` and has no automated tests.
+service by hand. Its doctor-facing navigation follows the clinical task —
+**1 · Create note**, **2 · Review & sign**, and **3 · Patient records** — with
+an individual-note viewer under **FHIR SOAP notes** and configuration and raw
+payloads isolated under **Support**. It is a **demo only** (out of scope for
+every DoD): a thin HTTP client over the REST API and local HAPI FHIR, kept in
+its own optional `demo` dependency group so the core install and the production
+image stay lean. It imports nothing from `src`;
+`tests/test_streamlit_ui.py` covers its lifecycle, publication controls,
+read-only FHIR browser, and separation of user-facing and diagnostic content
+through Streamlit AppTest.
 
-The **SOAP extraction** tab: paste a dialogue, optionally pin a `patient_id`,
-and see the extracted `SoapReport` — the four S/O/A/P sections, the ICD code on
-Assessment claims, per-note confidence, and each claim linked back to the
-dialogue turn it cites.
+The **Create note** tab accepts a visit conversation, optionally links a patient
+for safety context, and produces a draft clinical note. The result shows the
+four S/O/A/P sections, ICD-10 coding, a percentage AI-confidence score, and the
+conversation evidence for each clinical statement. A supplied Patient
+reference, FHIR resource id, or patient identifier also loads read-only history
+from local HAPI: allergies, diagnoses, medications, observations, and matching
+previous document Bundles. If no patient is supplied or FHIR has no matching
+history, the panel displays `no info on this patient`.
+
+The API keeps the bundled JSON context source by default. Set
+`EHR_CONTEXT_SOURCE=fhir` when running the local demo so the same selected FHIR
+patient grounds extraction and editor prompts. The inbound adapter is read-only,
+labels every fact with its FHIR resource reference, bounds the context with
+`EHR_CONTEXT_MAX_CHARS`, and discards document Bundles whose Composition belongs
+to another patient.
 
 **The baseline API must be running first** (see `make run`, and bring up the
 database and model server per the sections below):
@@ -56,48 +73,78 @@ uv run --group demo streamlit run ui/app.py
 ```
 
 The `--group demo` flag installs Streamlit on first use. Point the app at a
-non-default API with the sidebar field or the `MEDCOPILOT_API_URL` environment
-variable (default `http://localhost:8000`).
+non-default API with the field in **Support** or the `MEDCOPILOT_API_URL`
+environment variable (default `http://localhost:8000`).
 
-### Demo: correction workflow
+The **Patient records** tab is read-only and sends only `GET` requests. Start and
+seed the synthetic local HAPI service with `make mock-ehr-up` and
+`make mock-ehr-seed`, then choose a plain-language record type or paste a
+reference such as `Bundle/{id}`. Document Bundles are rendered as a clinical
+summary with the embedded Composition, patient, SOAP sections, Conditions,
+ICD codes, and source dialogue; the complete FHIR JSON is collected in
+**Support**. Configure another local endpoint with the field in **Support** or
+`MEDCOPILOT_FHIR_URL` (default `http://localhost:8080/fhir`). Do not point this
+demo browser at a production EHR or use real patient data.
 
-The **Correction workflow** tab drives the whole doctor-correction lifecycle
+The separate **FHIR SOAP notes** tab expands every document Bundle into its
+individual SOAP notes. Select **Load SOAP notes**, then choose a note from the
+newest-first dropdown to see only that note's Subjective, Objective, Assessment,
+and Plan sections, linked diagnosis coding, patient and document metadata, and
+attached source conversation. This view is also read-only.
+
+The **Support** tab keeps technical details out of the clinical workflow. It
+contains the API and FHIR endpoint settings, the manual report-id fallback,
+latest raw payload snapshots gathered while using the other tabs, and the most
+recent request error. Clearing this diagnostic collection does not modify any
+report, correction, publication, or FHIR resource.
+
+### Demo: review and sign workflow
+
+The **Review & sign** tab drives the whole doctor-correction lifecycle
 (story #8) against the same API. It lists every report (`GET /reports`) newest
-first — each row shows its `created_at`, short `report_id` and source
-`dialogue_id`, and the report you just extracted is pre-selected. Pick one and
-**Open correction** to open or resume its draft (`POST /reports/{id}/correction`);
-no report id is typed by hand (a **Load by id** expander is kept as a fallback).
-The selected report's **source dialogue** is then shown in speaking order
+first using a visit-date label, and the report you just extracted is
+pre-selected. Pick one and **Review selected note** to open or resume its draft
+(`POST /reports/{id}/correction`); no report id is typed by hand (an ID-based
+fallback is kept under **Support** for troubleshooting).
+The selected report's **source conversation** is available in a collapsed
+section in speaking order
 (`GET /dialogues/{dialogue_id}`), so the reply text each citation points at sits
 on screen next to the correction.
 
-The screen then shows the correction's **status** (`draft` / `verified`) with the
-`verified_by` / `verified_at` stamp once verified, and for every note its
-**origin** — *copied from original* (`source_note_id` present) vs *doctor-added*
-(`null`) — its full S/O/A/P sections, the ICD on Assessment claims, and each
-citation resolved to its **source-turn text** (fetched with `GET /dialogues/{id}`).
+The screen presents those states as **Draft**, **Signed**, **Sending**, and
+**Saved to the patient record**, with a progress indicator and clinician stamp.
+The clinical content appears before quality metrics and publication details,
+and each note shows its S/O/A/P sections, ICD coding, and source evidence.
 
 While the correction is a draft you can, wired to the API:
 
-- **edit a note** — replace its section text, pick which turns each claim cites,
+- **edit a note manually** — replace its section text, pick which turns each claim cites,
   and re-code the ICD (`PUT …/notes/{note_id}`);
-- **add a doctor-authored note** (`POST …/notes`);
+- **add another clinical note** (`POST …/notes`);
 - **delete a note** (`DELETE …/notes/{note_id}`);
-- **verify** it under a `doctor_id` (`POST …/verify`).
+- **sign the note** under a clinician ID (`POST …/verify`).
 
-Once verified the UI reflects the locked state; an **Attempt an edit** button
-demonstrates the `409 {code, detail}` rejection, and **Reopen for editing**
-(`POST …/reopen`) returns it to a draft. All API errors are rendered as readable
-`code: detail` messages.
+Once signed the UI reflects the locked state and **Reopen note for editing**
+(`POST …/reopen`) returns it to a draft until publication is requested. The
+signed screen also offers **Send to patient record**, with the bundled synthetic
+Patient, Encounter and Practitioner links prefilled in a collapsed detail
+section. A pending delivery shows its attempt count, automatic retry and last
+error; a delivered publication shows its saved time and keeps the document
+reference and version under **Record details**. All API errors are rendered as
+readable messages.
 
-The report's changes are shown two ways side by side under **Report changes —
-doctor vs agent**: the *doctor* column loads `GET /dialogues/{dialogue_id}/quality`
-and shows the four online-quality aggregates (added notes, removed notes, changed
-characters, diagnosis changes) with a matched-note detail table below; the *agent*
-column shows the LLM-editor acceptance metric (accepted / rejected / pending and
-the acceptance rate) from `GET …/editor/metric`. The doctor side is available only
-after verification (draft and reopened corrections show it as unavailable, matching
-the API lifecycle); the agent metric is always shown for the chosen report.
+| Correction state | Edit/editor/verify | Reopen | Quality | Publication UI |
+|---|---:|---:|---:|---|
+| `draft` | Yes | No | No | None |
+| `verified` | No | Yes | Yes | Request form |
+| `publication_pending` | No | No | Yes | Pending/retry status |
+| `published` | No | No | Yes | Delivered Bundle details |
+
+The **Review summary** loads `GET /dialogues/{dialogue_id}/quality` after signing
+and shows added notes, removed notes, text edits, and diagnosis edits. Product
+metrics for AI suggestions remain available in the collapsed **AI suggestion
+history** section. Raw quality and metric responses are collected under
+**Support**.
 
 This tab relies on the read endpoint **`GET /dialogues/{id}`** — it returns a
 dialogue with its ordered turns (`{id, speaker, text}`), or `404` if the
@@ -107,25 +154,40 @@ is real API surface and is unit-tested.
 
 ### Demo: LLM correction editor (story #12)
 
-The same **Correction workflow** tab carries the **LLM correction editor** — a
+The same **Review & sign** tab carries **Edit with AI assistance** — a
 demonstration of story #12, driven entirely through the REST API (the UI never
-calls the model directly). On a draft correction, type a request and **Generate
-proposal** (`POST …/editor/proposals`): the agent drafts an edit as a set of
+calls the model directly). On a draft correction, type a request and **Suggest
+changes** (`POST …/editor/proposals`): the agent drafts an edit as a set of
 `add_note` / `update_note` / `delete_note` operations, persisted as *pending*,
 applying nothing yet. Each operation shows its type and target Note, a **before /
-proposed** diff with the cited turns, and a reminder that **the agent never
-changes ICD** codings (an accepted update keeps the note's existing ICD).
+proposed** diff with the cited turns and the effective ICD state acceptance
+will produce. The agent cannot author ICD coding: an unchanged diagnosis keeps
+its code, while a changed diagnosis is shown uncoded for doctor review.
 
-Every operation is decided on its own with **Accept** / **Reject**
+Every operation is decided on its own with **Apply this change** / **Keep current note**
 (`POST …/operations/{id}/accept|reject`). Pending operations sit in their own
 prominent section — *what still needs a decision* — separate from the decided
 ones, and the proposal's overall status (**pending / accepted / rejected /
 mixed**) is shown above them. Accepting an operation applies it and the
 correction refreshes to show the change; rejecting one leaves the correction
-untouched. **Verify is disabled while any operation is pending** (the API also
+untouched. **Sign note is disabled while any operation is pending** (the API also
 rejects it with `409 pending_operations_block_verify`, shown readably). The
-acceptance metric of the session is displayed as the *agent* side of the
-doctor-vs-agent comparison described above.
+acceptance metric of the session is available in **AI suggestion history**.
+
+The `soap-edit/v6` prompt and validator distinguish adding content from adding
+a new note. If a small model labels an unambiguous existing-note edit as
+`add_note`, the validator retargets it to that note and preserves every omitted
+section. An explicit request to add, append or include content in a section
+merges unique new claims with that section; replace/rewrite remains full
+replacement, and an empty list clears only an explicitly cleared section. A
+real `add_note` remains available when the request explicitly asks for a
+distinct new or separate note. Likewise, `delete_note` is accepted only when
+the request explicitly deletes an entire note. A destructive response to a
+phrase, claim, sentence, or SOAP-section edit is rejected and regenerated as
+an in-place `update_note`. Current claims expose their source dialogue turn to
+the model, citation indexes are constrained to the actual `1..N` dialogue
+range, and an out-of-range citation retry includes that range and asks the model
+to reuse the current claim's source for wording-only edits.
 
 Like the rest of this tab, the editor is **demo only** and out of scope for
 every DoD — a thin HTTP client over endpoints that are themselves unit-tested.
@@ -243,9 +305,13 @@ log that both this online metric and the future offline miner read.
 
 Rules enforced across the flow:
 
-- **ICD never travels through a proposal.** An accepted `update_note` replaces the
-  note's S/O/A/P text but preserves the existing note's ICD codings (carried over
-  by assessment position) — an LLM can neither set nor clear an ICD.
+- **ICD never travels through a proposal.** An accepted `update_note` materializes
+  the patched S/O/A/P content while preserving existing ICD codings only when
+  the diagnosis text is unchanged — an LLM can neither set nor clear an ICD.
+- **Updates are section patches.** An omitted or `null` section is preserved,
+  an explicit empty list clears it, and a supplied list replaces it. This keeps
+  unrelated clinical content such as allergies even if a small model returns
+  only the section it was asked to change.
 - **Pending operations block `verify`** (`409 pending_operations_block_verify`).
 - **One active proposal at a time:** a new proposal is refused until every
   operation of the current one is decided (`409 active_proposal_exists`).
@@ -436,8 +502,8 @@ Stable publication errors use the common `{"code": ..., "detail": ...}` body:
 
 ### Local HAPI FHIR contract
 
-The mock uses the pinned HAPI FHIR R4 image and a synthetic Patient, Encounter
-and Practitioner fixture:
+The mock uses the pinned HAPI FHIR R4 image and synthetic patients, encounters,
+history resources, a prior clinical document, and a practitioner fixture:
 
 ```bash
 make mock-ehr-up
@@ -447,7 +513,10 @@ make mock-ehr-down
 ```
 
 The opt-in live test submits the document to HAPI validation and verifies that
-two deliveries resolve to one Bundle.
+two deliveries resolve to one Bundle. The development container uses volatile
+storage, so run `make mock-ehr-seed` again after a container restart; pending
+publications remain durable in PostgreSQL and resume automatically once those
+synthetic references are available.
 
 ## Model serving (vLLM + GPU)
 
@@ -479,6 +548,30 @@ The launch arguments live in `src/infra/vllm` (`VllmDeployment` /
 `MEDGEMMA_4B`) as the reusable source of truth; the compose command mirrors
 them. Within the compose network the app reaches the server at
 `http://vllm:8000/v1` (`VLLM_BASE_URL`).
+
+### Optional local debugging with LM Studio
+
+vLLM and `google/medgemma-4b-it` remain the application defaults. For local
+debugging, LM Studio can serve an already-loaded MedGemma through the same
+OpenAI-compatible adapter, commonly at `http://127.0.0.1:1234/v1`. Read the
+exact model id advertised by the local server, then preflight both model
+discovery and JSON-schema completion:
+
+```bash
+curl http://127.0.0.1:1234/v1/models
+
+VLLM_BASE_URL=http://127.0.0.1:1234/v1 \
+MODEL_ID='<id returned by /v1/models>' \
+    make model-preflight
+```
+
+Set `VLLM_API_KEY` only if the local server requires one; the adapter already
+supplies its non-secret placeholder when the variable is unset. Start the host
+API with the same `VLLM_BASE_URL` and `MODEL_ID`, plus
+`NLI_CONFIDENCE_ENABLED=false`: LM Studio supports the schema-guided extraction
+and editor calls, but does not currently return the token logprobs required by
+the vLLM NLI confidence scorer. Removing those overrides returns to the vLLM
+defaults, where confidence is enabled; no production compose setting changes.
 
 ## Manual acceptance (SOAP extractor smoke test)
 
@@ -538,6 +631,24 @@ per-note groundedness `confidence` in `[0, 1]`, and every claim traced to a real
 dialogue turn. It prints a readable pass/fail report and exits non-zero on
 failure. Like the smoke tests, it is run by hand — not pytest, not CI.
 
+`scripts/demo_workflow_smoke.py` is the complete synthetic workflow gate. It
+creates a dialogue containing a penicillin allergy, runs real MedGemma
+extraction, reads the persisted report, opens and edits the correction, reviews
+an LLM proposal, verifies it, reads online quality, requests FHIR publication,
+waits for durable delivery, and confirms the final correction is `published`
+with a remote Bundle identity. It requires the API, PostgreSQL, MedGemma, the
+enabled publication dispatcher, and seeded local HAPI:
+
+```bash
+BASE_URL=http://localhost:8000 \
+PUBLICATION_TIMEOUT=120 \
+    make workflow-smoke
+```
+
+The runner uses only the bundled synthetic references
+`Patient/mock-patient-001`, `Encounter/mock-encounter-001`, and
+`Practitioner/mock-practitioner-001`.
+
 ### Full stack, one command (GPU machine)
 
 Brings up everything: `postgres` (healthcheck) → `app` (auto-applies Alembic
@@ -561,16 +672,18 @@ docker compose up -d postgres        # or any scratch Postgres you can reach
 
 DATABASE_URL=postgresql+asyncpg://medcopilot:medcopilot@localhost:5432/medcopilot \
 VLLM_BASE_URL=http://localhost:8001/v1 MODEL_ID=google/medgemma-4b-it \
-NLI_CONFIDENCE_ENABLED=1 PYTHONPATH=src \
-    uv run uvicorn app.main:app --port 8000     # migrations auto-apply on startup
+PYTHONPATH=src uv run uvicorn app.main:app --port 8000  # migrations auto-apply on startup
 
 BASE_URL=http://localhost:8000 PYTHONPATH=src uv run python scripts/e2e_smoke.py
 ```
 
-`NLI_CONFIDENCE_ENABLED=1` turns on the NLI groundedness scorer so each note's
-`confidence` is populated (off by default to avoid a tokenizer download). The
-compose `postgres` service publishes no host port; point `DATABASE_URL` at
-whatever database the host app can actually reach.
+The NLI groundedness scorer is enabled by default, so each newly extracted
+note's `confidence` is populated under vLLM. It uses vLLM's token-logprob
+extensions and loads that model's tokenizer locally; set
+`NLI_CONFIDENCE_ENABLED=false` for LM Studio or when the tokenizer is
+unavailable. Existing reports are not backfilled. The compose `postgres`
+service publishes no host port; point `DATABASE_URL` at whatever database the
+host app can actually reach.
 
 ## Load test (E2E latency, NFR-1)
 

@@ -190,7 +190,7 @@ EditorSessionRepositoryDep = Annotated[
 
 @lru_cache
 def _edit_agent() -> SoapEditAgent:
-    return build_soap_edit_agent(get_settings())
+    return build_soap_edit_agent(get_settings(), _ehr_client())
 
 
 def get_soap_edit_agent() -> SoapEditAgent:

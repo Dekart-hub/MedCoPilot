@@ -7,12 +7,13 @@ rendered as strings so the result is directly ``json.dumps``-able.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
 from .correction import CorrectedNote, SoapReportCorrection
-from .editor_use_cases import AcceptanceMetric, OperationCounts
-from .proposal import CorrectionProposal, ProposalOperation, ProposedNote
+from .editor_use_cases import AcceptanceMetric, OperationCounts, _icd_by_diagnosis
+from .proposal import CorrectionProposal, ProposalOperation, ProposedClaim, ProposedNote
 from .quality_use_cases import DialogueSoapQuality
 from .repository import ReportSummary
 from .soap import (
@@ -123,27 +124,42 @@ def _operation_to_dict(operation: ProposalOperation) -> dict[str, Any]:
         "before": _corrected_note_to_dict(operation.before)
         if operation.before is not None
         else None,
-        "proposed": _proposed_note_to_dict(operation.proposed)
+        "proposed": _proposed_note_to_dict(
+            operation.proposed,
+            preserved_icd=_icd_by_diagnosis(operation.before),
+        )
         if operation.proposed is not None
         else None,
     }
 
 
-def _proposed_note_to_dict(note: ProposedNote) -> dict[str, Any]:
-    sections = {
-        SoapSection.SUBJECTIVE.value: note.subjective,
-        SoapSection.OBJECTIVE.value: note.objective,
-        SoapSection.ASSESSMENT.value: note.assessment,
-        SoapSection.PLAN.value: note.plan,
-    }
+def _proposed_note_to_dict(
+    note: ProposedNote, *, preserved_icd: Mapping[str, IcdCoding]
+) -> dict[str, Any]:
     return {
         "sections": {
-            section: [
-                {"text": claim.text, "citations": [_citation_to_dict(c) for c in claim.citations]}
-                for claim in claims
-            ]
-            for section, claims in sections.items()
+            SoapSection.SUBJECTIVE.value: [
+                _proposed_claim_to_dict(claim) for claim in note.subjective
+            ],
+            SoapSection.OBJECTIVE.value: [
+                _proposed_claim_to_dict(claim) for claim in note.objective
+            ],
+            SoapSection.ASSESSMENT.value: [
+                {
+                    **_proposed_claim_to_dict(claim),
+                    "icd": _icd_to_dict(icd) if (icd := preserved_icd.get(claim.text)) else None,
+                }
+                for claim in note.assessment
+            ],
+            SoapSection.PLAN.value: [_proposed_claim_to_dict(claim) for claim in note.plan],
         }
+    }
+
+
+def _proposed_claim_to_dict(claim: ProposedClaim) -> dict[str, Any]:
+    return {
+        "text": claim.text,
+        "citations": [_citation_to_dict(citation) for citation in claim.citations],
     }
 
 

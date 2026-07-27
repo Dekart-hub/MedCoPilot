@@ -5,8 +5,8 @@ The infra edge for [#7/FR-4]: it turns :class:`Settings` into a ready
 :class:`~nli.VllmNliScorer`. The model-specific bits (the validated MedGemma
 yes/no chat-template prompt, the tokenizer id) default here so the engine stays
 model-agnostic. Constructing the scorer downloads the tokenizer, so this runs
-only when NLI confidence is explicitly wired -- never as a side effect of
-building the plain extractor.
+when NLI confidence is enabled; deployments that cannot load the tokenizer can
+disable it explicitly.
 """
 
 from __future__ import annotations

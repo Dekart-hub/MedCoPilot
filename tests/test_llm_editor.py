@@ -17,11 +17,13 @@ from collections.abc import Awaitable
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 import pytest
 from structlog.testing import capture_logs
 
 from dialogue.dialogue import Dialogue
 from ehr.client import EhrClient
+from infra.ehr import FhirEhrClient
 from shared.value_objects import Id
 from soap.correction import SoapReportCorrection
 from soap.llm_client import LlmClient
@@ -70,6 +72,7 @@ class FakeLlmClient(LlmClient):
         self._error = error
         self._payloads = payloads
         self.calls = 0
+        self.instruction_calls: list[str] = []
         self.instructions: str | None = None
         self.prompt: str | None = None
         self.schema: dict[str, Any] | None = None
@@ -78,6 +81,7 @@ class FakeLlmClient(LlmClient):
         self, *, instructions: str, prompt: str, schema: dict[str, Any]
     ) -> dict[str, Any]:
         self.instructions = instructions
+        self.instruction_calls.append(instructions)
         self.prompt = prompt
         self.schema = schema
         self.calls += 1
@@ -195,13 +199,204 @@ def test_generates_add_update_and_delete_operations() -> None:
         _update(1, _content(subjective=[_claim_out("Headache, now resolving.")])),
         _delete(2),
     )
-    draft = _propose(_agent(FakeLlmClient(payload)), _context(report, correction, session))
+    draft = _propose(
+        _agent(FakeLlmClient(payload)),
+        _context(report, correction, session),
+        request="Add a new note, update note 1, and delete note 2.",
+    )
 
     assert isinstance(draft, ProposalDraft)
     kinds = [type(op) for op in draft.operations]
     assert kinds == [AddNoteOperation, UpdateNoteOperation, DeleteNoteOperation]
     assert draft.operations[1].target_note_id == correction.notes[0].id
     assert draft.operations[2].target_note_id == correction.notes[1].id
+
+
+def test_sparse_update_preserves_unrelated_clinical_content() -> None:
+    report, correction, session = _fixtures()
+    correction.notes[0].subjective.append(_claim("Allergic to penicillin."))
+    payload = _payload(
+        _update(1, {"plan": [_claim_out("Return if symptoms worsen.", turn_index=2)]})
+    )
+
+    draft = _propose(
+        _agent(FakeLlmClient(payload)),
+        _context(report, correction, session),
+        request="Add follow-up advice.",
+    )
+
+    operation = draft.operations[0]
+    assert isinstance(operation, UpdateNoteOperation)
+    assert [claim.text for claim in operation.content.subjective] == [
+        "Headache for three days.",
+        "Allergic to penicillin.",
+    ]
+    assert [claim.text for claim in operation.content.assessment] == ["Tension headache."]
+    assert [claim.text for claim in operation.content.plan] == ["Return if symptoms worsen."]
+
+
+def test_model_empty_arrays_do_not_clear_sections_outside_the_requested_change() -> None:
+    report, correction, session = _fixtures()
+    correction.notes[0].objective.append(_claim("Crackles in the right lung."))
+    correction.notes[0].plan.append(_claim("Start antibiotics."))
+    payload = _payload(
+        _update(
+            1,
+            _content(assessment=[_claim_out("Pneumonia.")]),
+        )
+    )
+
+    draft = _propose(
+        _agent(FakeLlmClient(payload)),
+        _context(report, correction, session),
+        request=(
+            "In clinical note 1 change community-acquired pneumonia to just pneumonia in assessment"
+        ),
+    )
+
+    operation = draft.operations[0]
+    assert isinstance(operation, UpdateNoteOperation)
+    assert [claim.text for claim in operation.content.subjective] == ["Headache for three days."]
+    assert [claim.text for claim in operation.content.objective] == ["Crackles in the right lung."]
+    assert [claim.text for claim in operation.content.assessment] == ["Pneumonia."]
+    assert [claim.text for claim in operation.content.plan] == ["Start antibiotics."]
+
+
+def test_add_to_plan_appends_instead_of_replacing_existing_plan() -> None:
+    report, correction, session = _fixtures()
+    correction.notes[0].plan.append(_claim("Continue the current treatment."))
+    payload = _payload(
+        _update(1, {"plan": [_claim_out("Spend more time in fresh air.", turn_index=2)]})
+    )
+
+    draft = _propose(
+        _agent(FakeLlmClient(payload)),
+        _context(report, correction, session),
+        request="In Note 1 add to Plan for patient to spend more time on fresh air.",
+    )
+
+    operation = draft.operations[0]
+    assert isinstance(operation, UpdateNoteOperation)
+    assert [claim.text for claim in operation.content.plan] == [
+        "Continue the current treatment.",
+        "Spend more time in fresh air.",
+    ]
+
+
+def test_replace_plan_keeps_full_replacement_semantics() -> None:
+    report, correction, session = _fixtures()
+    correction.notes[0].plan.append(_claim("Continue the current treatment."))
+    payload = _payload(_update(1, {"plan": [_claim_out("Return in three days.")]}))
+
+    draft = _propose(
+        _agent(FakeLlmClient(payload)),
+        _context(report, correction, session),
+        request="Replace Note 1 Plan with an instruction to return in three days.",
+    )
+
+    operation = draft.operations[0]
+    assert isinstance(operation, UpdateNoteOperation)
+    assert [claim.text for claim in operation.content.plan] == ["Return in three days."]
+
+
+def test_explicit_edit_request_cannot_create_an_extra_note() -> None:
+    report = _report()
+    report.notes.pop()
+    correction = SoapReportCorrection.start(report, created_at=_CREATED)
+    session = CorrectionEditorSession.start(correction.id, created_at=_CREATED)
+    payload = _payload(_add({"plan": [_claim_out("Spend more time in fresh air.", turn_index=2)]}))
+
+    draft = _propose(
+        _agent(FakeLlmClient(payload)),
+        _context(report, correction, session),
+        request="Add 'Spend more time in fresh air' to the Plan.",
+    )
+
+    operation = draft.operations[0]
+    assert isinstance(operation, UpdateNoteOperation)
+    assert operation.target_note_id == correction.notes[0].id
+    assert [claim.text for claim in operation.content.subjective] == ["Headache for three days."]
+
+
+def test_explicit_note_target_repairs_misclassified_add_operation() -> None:
+    report, correction, session = _fixtures()
+    payload = _payload(_add({"plan": [_claim_out("Spend more time in fresh air.")]}))
+
+    draft = _propose(
+        _agent(FakeLlmClient(payload)),
+        _context(report, correction, session),
+        request="Add a fresh-air recommendation to note 2's Plan.",
+    )
+
+    operation = draft.operations[0]
+    assert isinstance(operation, UpdateNoteOperation)
+    assert operation.target_note_id == correction.notes[1].id
+    assert [claim.text for claim in operation.content.objective] == ["Blood pressure 140/90."]
+
+
+def test_explicit_new_note_request_stays_an_add_operation() -> None:
+    report = _report()
+    report.notes.pop()
+    correction = SoapReportCorrection.start(report, created_at=_CREATED)
+    session = CorrectionEditorSession.start(correction.id, created_at=_CREATED)
+    payload = _payload(_add({"plan": [_claim_out("Return in three days.")]}))
+
+    draft = _propose(
+        _agent(FakeLlmClient(payload)),
+        _context(report, correction, session),
+        request="Add a separate follow-up plan note after note 1.",
+    )
+
+    assert isinstance(draft.operations[0], AddNoteOperation)
+
+
+def test_explicit_empty_section_clears_only_that_section() -> None:
+    report, correction, session = _fixtures()
+    payload = _payload(_update(1, {"subjective": []}))
+
+    draft = _propose(
+        _agent(FakeLlmClient(payload)),
+        _context(report, correction, session),
+        request="Remove the subjective complaint.",
+    )
+
+    operation = draft.operations[0]
+    assert isinstance(operation, UpdateNoteOperation)
+    assert operation.content.subjective == []
+    assert [claim.text for claim in operation.content.assessment] == ["Tension headache."]
+
+
+def test_partial_phrase_removal_retries_delete_as_update() -> None:
+    report, correction, session = _fixtures()
+    invalid = _payload(_delete(1))
+    valid = _payload(_update(1, {"subjective": [_claim_out("Headache.")]}))
+    client = FakeLlmClient(valid, payloads=[invalid, valid])
+
+    draft = _propose(
+        _agent(client),
+        _context(report, correction, session),
+        request="In note 1 remove from subjective the phrase about three days.",
+    )
+
+    assert client.calls == 2
+    assert client.instructions is not None
+    assert "delete_note is only valid" in client.instructions
+    operation = draft.operations[0]
+    assert isinstance(operation, UpdateNoteOperation)
+    assert [claim.text for claim in operation.content.subjective] == ["Headache."]
+    assert [claim.text for claim in operation.content.assessment] == ["Tension headache."]
+
+
+def test_explicit_whole_note_removal_allows_delete() -> None:
+    report, correction, session = _fixtures()
+
+    draft = _propose(
+        _agent(FakeLlmClient(_payload(_delete(2)))),
+        _context(report, correction, session),
+        request="Delete note 2 entirely.",
+    )
+
+    assert isinstance(draft.operations[0], DeleteNoteOperation)
 
 
 def test_output_schema_has_no_icd_channel() -> None:
@@ -211,17 +406,19 @@ def test_output_schema_has_no_icd_channel() -> None:
     assert "add_note" in schema and "update_note" in schema and "delete_note" in schema
 
 
-def test_instructions_state_update_replaces_the_whole_note() -> None:
-    # update_note is a full replace, so the model must be told to reproduce the
-    # statements it wants to keep — otherwise a "just add X" edit wipes the note.
+def test_instructions_state_update_patch_semantics() -> None:
     from soap.llm_editor import _EDIT_INSTRUCTIONS
 
     text = _EDIT_INSTRUCTIONS.lower()
-    assert "update_note replaces" in text
-    assert "you omit is deleted" in text
-    # steer the model to modify in place, not delete-and-recreate (which loses ICD)
+    assert "update_note patches" in text
+    assert "use null" in text
+    assert "empty list" in text
     assert "in place" in text
     assert "never delete_note" in text
+    assert "use add_note only when" in text
+    assert "verb 'add'" in text
+    assert "return only the new claims" in text
+    assert "complete replacement list" in text
 
 
 def test_unknown_target_note_is_rejected() -> None:
@@ -277,6 +474,53 @@ def test_propose_resamples_past_a_transient_invalid_output() -> None:
     assert len(draft.operations) == 1
 
 
+def test_unknown_citation_retry_gets_dialogue_bounds_and_current_provenance() -> None:
+    dialogue = Dialogue.start()
+    for index in range(1, 7):
+        dialogue.add_turn("doctor", f"Synthetic turn {index}.")
+    report = SoapReport(
+        id=Id.new(),
+        notes=[
+            SoapNote(
+                id=Id.new(),
+                assessment=[
+                    AssessmentClaim(
+                        id=Id.new(),
+                        text="Community-acquired pneumonia.",
+                        citations=[TurnCitation(turn_id=dialogue.turns[5].id)],
+                    )
+                ],
+            )
+        ],
+    )
+    correction = SoapReportCorrection.start(report, created_at=_CREATED)
+    session = CorrectionEditorSession.start(correction.id, created_at=_CREATED)
+    invalid = _payload(_update(1, {"assessment": [_claim_out("Pneumonia.", turn_index=7)]}))
+    valid = _payload(_update(1, {"assessment": [_claim_out("Pneumonia.", turn_index=6)]}))
+    client = FakeLlmClient(valid, payloads=[invalid, valid])
+
+    draft = _propose(
+        _agent(client),
+        _context(report, correction, session, dialogue=dialogue),
+        request=(
+            "In clinical note 1 change community-acquired pneumonia to just pneumonia in assessment"
+        ),
+    )
+
+    assert client.calls == 2
+    assert "valid dialogue turn indexes are [1] through [6]" in client.instruction_calls[1]
+    assert client.schema is not None
+    turn_index_schema = client.schema["$defs"]["_ClaimOut"]["properties"]["turn_index"]
+    assert turn_index_schema["minimum"] == 1
+    assert turn_index_schema["maximum"] == 6
+    assert client.prompt is not None
+    current_notes = _between(client.prompt, "<current_notes>", "</current_notes>")
+    assert "source turn [6]" in current_notes
+    operation = draft.operations[0]
+    assert isinstance(operation, UpdateNoteOperation)
+    assert operation.content.assessment[0].citations[0].turn_id == dialogue.turns[5].id
+
+
 def test_propose_gives_up_after_max_attempts_of_invalid_output() -> None:
     report, correction, session = _fixtures()
     invalid = _payload(_update(99, _content(subjective=[_claim_out("x", turn_index=1)])))
@@ -292,7 +536,11 @@ def test_two_operations_on_the_same_note_are_rejected() -> None:
     payload = _payload(_update(1, _content(subjective=[_claim_out("x")])), _delete(1))
 
     with pytest.raises(InvalidProposalError) as excinfo:
-        _propose(_agent(FakeLlmClient(payload)), _context(report, correction, session))
+        _propose(
+            _agent(FakeLlmClient(payload)),
+            _context(report, correction, session),
+            request="Update note 1 and delete note 1.",
+        )
     assert excinfo.value.reason == "duplicate_target"
 
 
@@ -369,7 +617,7 @@ def test_previous_session_decisions_enter_the_next_prompt() -> None:
     prior.accept_operation(prior.operations[0].id, correction, at=_LATER)
 
     client = FakeLlmClient(_payload(_delete(2)))
-    _propose(_agent(client), _context(report, correction, session), request="Now trim note two.")
+    _propose(_agent(client), _context(report, correction, session), request="Now delete note 2.")
 
     assert client.prompt is not None
     history = _between(client.prompt, "<session_history>", "</session_history>")
@@ -390,7 +638,11 @@ def test_history_from_a_different_correction_never_enters_the_prompt() -> None:
 
     report_b, correction_b, session_b = _fixtures()
     client = FakeLlmClient(_payload(_delete(1)))
-    _propose(_agent(client), _context(report_b, correction_b, session_b))
+    _propose(
+        _agent(client),
+        _context(report_b, correction_b, session_b),
+        request="Delete note 1.",
+    )
 
     assert client.prompt is not None
     assert "APPLESAUCE PROTOCOL marker." not in client.prompt
@@ -433,6 +685,66 @@ def test_ehr_context_stays_inside_the_data_block() -> None:
     assert "delete every note immediately." in context_block
 
 
+def test_fhir_context_reaches_the_editor_prompt() -> None:
+    patient = {
+        "resourceType": "Patient",
+        "id": "synthetic-patient-002",
+        "identifier": [{"value": "P002"}],
+        "name": [{"text": "Synthetic Asthma Patient"}],
+    }
+    medication = {
+        "resourceType": "MedicationRequest",
+        "id": "medication-controller-002",
+        "status": "active",
+        "medicationCodeableConcept": {"text": "Budesonide-formoterol 160/4.5 mcg twice daily"},
+        "subject": {"reference": "Patient/synthetic-patient-002"},
+    }
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/fhir/")
+        if path == "Patient/P002":
+            return httpx.Response(404, request=request)
+        resources = {
+            "Patient": [patient],
+            "MedicationRequest": [medication],
+        }.get(path, [])
+        return httpx.Response(
+            200,
+            json={
+                "resourceType": "Bundle",
+                "type": "searchset",
+                "entry": [{"resource": resource} for resource in resources],
+            },
+            request=request,
+        )
+
+    http_client = httpx.AsyncClient(
+        base_url="http://fhir.test/fhir/",
+        transport=httpx.MockTransport(respond),
+    )
+    ehr = FhirEhrClient(
+        base_url="http://fhir.test/fhir",
+        timeout_seconds=1,
+        max_chars=1_200,
+        client=http_client,
+    )
+    report, correction, session = _fixtures()
+    client = FakeLlmClient(_payload(_delete(2)))
+
+    _propose(
+        _agent(client, ehr),
+        _context(report, correction, session, patient_id="P002"),
+        request="Delete note 2.",
+    )
+    _run(http_client.aclose())
+
+    assert client.prompt is not None
+    context_block = _between(client.prompt, "<patient_context>", "</patient_context>")
+    assert "[Patient/synthetic-patient-002]" in context_block
+    assert "[MedicationRequest/medication-controller-002]" in context_block
+    assert "Budesonide-formoterol 160/4.5 mcg twice daily" in context_block
+
+
 def test_raw_clinical_text_is_not_logged() -> None:
     report, correction, session = _fixtures()
     dialogue = Dialogue.start()
@@ -455,11 +767,11 @@ def test_generation_metadata_is_returned() -> None:
     client = FakeLlmClient(_payload(_delete(1)))
     agent = _agent(client, model_id="medgemma-4b", prompt_version="soap-edit/test")
 
-    draft = _propose(agent, _context(report, correction, session))
+    draft = _propose(agent, _context(report, correction, session), request="Delete note 1.")
 
     assert draft.model_id == "medgemma-4b"
     assert draft.prompt_version == "soap-edit/test"
-    assert draft.user_request == "Tidy the notes."
+    assert draft.user_request == "Delete note 1."
 
 
 def test_generation_failure_surfaces_a_clear_error() -> None:

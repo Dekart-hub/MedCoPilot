@@ -43,7 +43,10 @@ class OpenAiLlmClient(LlmClient):
         self, *, instructions: str, prompt: str, schema: dict[str, Any]
     ) -> dict[str, Any]:
         messages: list[ChatCompletionMessageParam] = [
-            ChatCompletionSystemMessageParam(role="system", content=instructions),
+            ChatCompletionSystemMessageParam(
+                role="system",
+                content=_schema_guided_instructions(instructions, schema),
+            ),
             ChatCompletionUserMessageParam(role="user", content=prompt),
         ]
         response = await self._client.chat.completions.create(
@@ -52,7 +55,11 @@ class OpenAiLlmClient(LlmClient):
             temperature=self._temperature,
             response_format={
                 "type": "json_schema",
-                "json_schema": {"name": "soap_extraction", "schema": schema},
+                "json_schema": {
+                    "name": "soap_extraction",
+                    "strict": True,
+                    "schema": schema,
+                },
             },
         )
         content = response.choices[0].message.content
@@ -62,6 +69,14 @@ class OpenAiLlmClient(LlmClient):
         if not isinstance(parsed, dict):
             raise ValueError("LLM response was not a JSON object")
         return parsed
+
+
+def _schema_guided_instructions(instructions: str, schema: dict[str, Any]) -> str:
+    encoded = json.dumps(schema, separators=(",", ":"))
+    return (
+        f"{instructions}\n\nReturn only one JSON object matching this JSON Schema "
+        f"exactly; do not add keys outside the schema:\n{encoded}"
+    )
 
 
 def build_llm_client(settings: Settings, *, temperature: float = 0.0) -> OpenAiLlmClient:
@@ -102,10 +117,10 @@ def build_llm_extractor(
     """Wire the LLM client, confidence scorer and ICD coder into a SOAP extractor.
 
     ``coder`` is optional: left ``None``, assessment claims are extracted without
-    ICD codings (backward-compatible default). ``scorer`` is opt-in: an explicit
-    scorer wins; otherwise the NLI scorer is used only when
-    ``settings.nli_confidence_enabled`` is set, and the default stays
-    :class:`NullConfidenceScorer` (no tokenizer download).
+    ICD codings (backward-compatible default). An explicit ``scorer`` wins;
+    otherwise the NLI scorer is used by default. Set
+    ``settings.nli_confidence_enabled`` to false to use
+    :class:`NullConfidenceScorer` without loading a tokenizer.
     """
     return LlmSoapExtractor(
         build_llm_client(settings),

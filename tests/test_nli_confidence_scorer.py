@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable
 from typing import Any
 
+from config.settings import Settings
 from dialogue.dialogue import Dialogue
 from shared.value_objects import Id
 from soap.llm_client import LlmClient
@@ -145,3 +146,15 @@ def test_every_note_gets_a_confidence_in_unit_range_via_extractor() -> None:
         assert 0.0 <= note.confidence <= 1.0
         assert note.confidence == 0.66
     assert len(nli.calls) == 2  # scored once per note, whole-note inference
+
+
+def test_confidence_scoring_is_enabled_by_default(monkeypatch: Any) -> None:
+    monkeypatch.delenv("NLI_CONFIDENCE_ENABLED", raising=False)
+
+    assert Settings(_env_file=None).nli_confidence_enabled is True
+
+
+def test_confidence_scoring_can_be_disabled_for_lm_studio(monkeypatch: Any) -> None:
+    monkeypatch.setenv("NLI_CONFIDENCE_ENABLED", "false")
+
+    assert Settings(_env_file=None).nli_confidence_enabled is False

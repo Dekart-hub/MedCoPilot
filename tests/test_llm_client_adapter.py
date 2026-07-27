@@ -45,6 +45,10 @@ def test_schema_is_enforced_via_response_format() -> None:
     response_format = completions.kwargs["response_format"]
     assert response_format["type"] == "json_schema"
     assert response_format["json_schema"]["schema"] is schema
+    assert response_format["json_schema"]["strict"] is True
+    system_message = completions.kwargs["messages"][0]["content"]
+    assert system_message.startswith("sys")
+    assert '"problems":{"type":"array"}' in system_message
     assert "extra_body" not in completions.kwargs
 
 

@@ -10,6 +10,10 @@
           {
             "system": "urn:medcopilot:mock-patient",
             "value": "publication-001"
+          },
+          {
+            "system": "urn:medcopilot:patient-id",
+            "value": "P001"
           }
         ],
         "name": [
@@ -77,6 +81,492 @@
       "request": {
         "method": "PUT",
         "url": "Encounter/mock-encounter-001"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "AllergyIntolerance",
+        "id": "mock-allergy-penicillin-001",
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical",
+              "code": "active",
+              "display": "Active"
+            }
+          ]
+        },
+        "verificationStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/allergyintolerance-verification",
+              "code": "confirmed",
+              "display": "Confirmed"
+            }
+          ]
+        },
+        "type": "allergy",
+        "category": [
+          "medication"
+        ],
+        "criticality": "high",
+        "code": {
+          "text": "Penicillin"
+        },
+        "patient": {
+          "reference": "Patient/mock-patient-001"
+        },
+        "recordedDate": "2020-01-02",
+        "reaction": [
+          {
+            "manifestation": [
+              {
+                "text": "Urticaria"
+              }
+            ]
+          }
+        ]
+      },
+      "request": {
+        "method": "PUT",
+        "url": "AllergyIntolerance/mock-allergy-penicillin-001"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Condition",
+        "id": "mock-condition-diabetes-001",
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+              "code": "active",
+              "display": "Active"
+            }
+          ]
+        },
+        "verificationStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-ver-status",
+              "code": "confirmed",
+              "display": "Confirmed"
+            }
+          ]
+        },
+        "code": {
+          "coding": [
+            {
+              "system": "http://hl7.org/fhir/sid/icd-10",
+              "code": "E11.9",
+              "display": "Type 2 diabetes mellitus"
+            }
+          ],
+          "text": "Type 2 diabetes mellitus"
+        },
+        "subject": {
+          "reference": "Patient/mock-patient-001"
+        },
+        "onsetDateTime": "2016-01-01"
+      },
+      "request": {
+        "method": "PUT",
+        "url": "Condition/mock-condition-diabetes-001"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "MedicationRequest",
+        "id": "mock-medication-metformin-001",
+        "status": "active",
+        "intent": "order",
+        "medicationCodeableConcept": {
+          "text": "Metformin 1000 mg twice daily"
+        },
+        "subject": {
+          "reference": "Patient/mock-patient-001"
+        },
+        "authoredOn": "2025-06-15",
+        "requester": {
+          "reference": "Practitioner/mock-practitioner-001"
+        }
+      },
+      "request": {
+        "method": "PUT",
+        "url": "MedicationRequest/mock-medication-metformin-001"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "mock-observation-hba1c-001",
+        "status": "final",
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "http://terminology.hl7.org/CodeSystem/observation-category",
+                "code": "laboratory",
+                "display": "Laboratory"
+              }
+            ]
+          }
+        ],
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "4548-4",
+              "display": "Hemoglobin A1c"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/mock-patient-001"
+        },
+        "effectiveDateTime": "2026-06-01",
+        "valueQuantity": {
+          "value": 7.2,
+          "unit": "%",
+          "system": "http://unitsofmeasure.org",
+          "code": "%"
+        }
+      },
+      "request": {
+        "method": "PUT",
+        "url": "Observation/mock-observation-hba1c-001"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "mock-patient-002",
+        "identifier": [
+          {
+            "system": "urn:medcopilot:patient-id",
+            "value": "P002"
+          }
+        ],
+        "name": [
+          {
+            "use": "official",
+            "family": "Sidorova",
+            "given": [
+              "Anna"
+            ]
+          }
+        ],
+        "gender": "female",
+        "birthDate": "1992-05-06"
+      },
+      "request": {
+        "method": "PUT",
+        "url": "Patient/mock-patient-002"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Encounter",
+        "id": "mock-encounter-002",
+        "status": "finished",
+        "class": {
+          "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+          "code": "AMB",
+          "display": "ambulatory"
+        },
+        "subject": {
+          "reference": "Patient/mock-patient-002"
+        },
+        "participant": [
+          {
+            "individual": {
+              "reference": "Practitioner/mock-practitioner-001"
+            }
+          }
+        ],
+        "period": {
+          "start": "2026-06-01T10:00:00Z",
+          "end": "2026-06-01T10:30:00Z"
+        }
+      },
+      "request": {
+        "method": "PUT",
+        "url": "Encounter/mock-encounter-002"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "AllergyIntolerance",
+        "id": "mock-allergy-dust-mite-002",
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical",
+              "code": "active",
+              "display": "Active"
+            }
+          ]
+        },
+        "verificationStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/allergyintolerance-verification",
+              "code": "confirmed",
+              "display": "Confirmed"
+            }
+          ]
+        },
+        "type": "allergy",
+        "category": [
+          "environment"
+        ],
+        "code": {
+          "text": "House dust mite"
+        },
+        "patient": {
+          "reference": "Patient/mock-patient-002"
+        },
+        "recordedDate": "2014-03-01"
+      },
+      "request": {
+        "method": "PUT",
+        "url": "AllergyIntolerance/mock-allergy-dust-mite-002"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Condition",
+        "id": "mock-condition-asthma-002",
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+              "code": "active",
+              "display": "Active"
+            }
+          ]
+        },
+        "verificationStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-ver-status",
+              "code": "confirmed",
+              "display": "Confirmed"
+            }
+          ]
+        },
+        "code": {
+          "coding": [
+            {
+              "system": "http://snomed.info/sct",
+              "code": "427295004",
+              "display": "Moderate persistent asthma"
+            }
+          ],
+          "text": "Moderate persistent asthma"
+        },
+        "subject": {
+          "reference": "Patient/mock-patient-002"
+        },
+        "onsetDateTime": "2008-01-01"
+      },
+      "request": {
+        "method": "PUT",
+        "url": "Condition/mock-condition-asthma-002"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "MedicationRequest",
+        "id": "mock-medication-controller-002",
+        "status": "active",
+        "intent": "order",
+        "medicationCodeableConcept": {
+          "text": "Budesonide-formoterol 160/4.5 mcg twice daily"
+        },
+        "subject": {
+          "reference": "Patient/mock-patient-002"
+        },
+        "authoredOn": "2026-04-02",
+        "requester": {
+          "reference": "Practitioner/mock-practitioner-001"
+        }
+      },
+      "request": {
+        "method": "PUT",
+        "url": "MedicationRequest/mock-medication-controller-002"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "mock-observation-peak-flow-002",
+        "status": "final",
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "http://terminology.hl7.org/CodeSystem/observation-category",
+                "code": "vital-signs",
+                "display": "Vital Signs"
+              }
+            ]
+          }
+        ],
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "19935-6",
+              "display": "Maximum expiratory gas flow"
+            }
+          ],
+          "text": "Peak expiratory flow"
+        },
+        "subject": {
+          "reference": "Patient/mock-patient-002"
+        },
+        "effectiveDateTime": "2026-05-25",
+        "valueQuantity": {
+          "value": 320,
+          "unit": "L/min",
+          "system": "http://unitsofmeasure.org",
+          "code": "L/min"
+        }
+      },
+      "request": {
+        "method": "PUT",
+        "url": "Observation/mock-observation-peak-flow-002"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Bundle",
+        "id": "mock-prior-document-002",
+        "type": "document",
+        "identifier": {
+          "system": "urn:medcopilot:prior-document",
+          "value": "P002-asthma-review-2026-06-01"
+        },
+        "timestamp": "2026-06-01T10:30:00Z",
+        "entry": [
+          {
+            "fullUrl": "urn:uuid:mock-prior-composition-002",
+            "resource": {
+              "resourceType": "Composition",
+              "id": "mock-prior-composition-002",
+              "status": "final",
+              "type": {
+                "coding": [
+                  {
+                    "system": "http://loinc.org",
+                    "code": "11506-3",
+                    "display": "Progress note"
+                  }
+                ]
+              },
+              "subject": {
+                "reference": "urn:uuid:mock-patient-002"
+              },
+              "encounter": {
+                "reference": "urn:uuid:mock-encounter-002"
+              },
+              "date": "2026-06-01T10:30:00Z",
+              "author": [
+                {
+                  "reference": "urn:uuid:mock-practitioner-001"
+                }
+              ],
+              "title": "Previous asthma exacerbation review",
+              "section": [
+                {
+                  "title": "Subjective",
+                  "text": {
+                    "status": "generated",
+                    "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>Wheeze and nocturnal cough worsened over five days.</p></div>"
+                  }
+                },
+                {
+                  "title": "Assessment",
+                  "text": {
+                    "status": "generated",
+                    "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>Asthma exacerbation without respiratory failure.</p></div>"
+                  }
+                },
+                {
+                  "title": "Plan",
+                  "text": {
+                    "status": "generated",
+                    "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>Oral prednisone for five days; continue controller inhaler and review in one week.</p></div>"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "fullUrl": "urn:uuid:mock-patient-002",
+            "resource": {
+              "resourceType": "Patient",
+              "id": "mock-patient-002",
+              "identifier": [
+                {
+                  "system": "urn:medcopilot:patient-id",
+                  "value": "P002"
+                }
+              ],
+              "name": [
+                {
+                  "use": "official",
+                  "family": "Sidorova",
+                  "given": [
+                    "Anna"
+                  ]
+                }
+              ],
+              "gender": "female",
+              "birthDate": "1992-05-06"
+            }
+          },
+          {
+            "fullUrl": "urn:uuid:mock-encounter-002",
+            "resource": {
+              "resourceType": "Encounter",
+              "id": "mock-encounter-002",
+              "status": "finished",
+              "class": {
+                "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+                "code": "AMB"
+              },
+              "subject": {
+                "reference": "urn:uuid:mock-patient-002"
+              },
+              "period": {
+                "start": "2026-06-01T10:00:00Z",
+                "end": "2026-06-01T10:30:00Z"
+              }
+            }
+          },
+          {
+            "fullUrl": "urn:uuid:mock-practitioner-001",
+            "resource": {
+              "resourceType": "Practitioner",
+              "id": "mock-practitioner-001",
+              "active": true,
+              "name": [
+                {
+                  "family": "Sokolova",
+                  "given": [
+                    "Elena"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "request": {
+        "method": "PUT",
+        "url": "Bundle/mock-prior-document-002"
       }
     }
   ]

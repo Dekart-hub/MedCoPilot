@@ -159,6 +159,16 @@ def test_planning_failure_surfaces_a_clear_error() -> None:
         _run(extractor.extract(_dialogue(), ""))
 
 
+def test_nonconforming_note_object_is_rejected_instead_of_becoming_empty() -> None:
+    client = FakeLlmClient(
+        problems=["Headache"],
+        note_payload={"decorative heading": "SOAP Note"},
+    )
+
+    with pytest.raises(SoapExtractionError, match="every SOAP note extraction failed"):
+        _extract(client, _dialogue())
+
+
 def test_empty_dialogue_yields_an_empty_report() -> None:
     client = FakeLlmClient(problems=["Headache"])
     extractor = LlmSoapExtractor(client, NullConfidenceScorer())

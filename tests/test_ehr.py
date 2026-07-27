@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 
 from config.settings import Settings
-from infra.ehr import MockEhrClient, build_ehr_client
+from ehr.client import EhrClient
+from infra.ehr import FhirEhrClient, MockEhrClient, build_ehr_client
 
 
-def _context(client: MockEhrClient, patient_id: str) -> str:
+def _context(client: EhrClient, patient_id: str) -> str:
     return asyncio.run(client.get_patient_context(patient_id))
 
 
@@ -26,3 +27,10 @@ def test_build_ehr_client_serves_a_usable_context_from_the_bundled_fixture() -> 
     client = build_ehr_client(Settings())
     context = _context(client, "P001")
     assert context.strip()
+
+
+def test_build_ehr_client_selects_fhir_without_changing_the_default() -> None:
+    assert isinstance(build_ehr_client(Settings()), MockEhrClient)
+    fhir = build_ehr_client(Settings(ehr_context_source="fhir"))
+    assert isinstance(fhir, FhirEhrClient)
+    asyncio.run(fhir.aclose())
