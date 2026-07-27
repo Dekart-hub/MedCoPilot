@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
+from .llm_editor import LlmEditorDecisionMiner
 from .physician import PhysicianCorrectionMiner
 from .record import SOURCE_PRECEDENCE, LabelWeight, NliLabelRecord
 from .source import NliLabelMiner, ReviewedEncounter
@@ -27,14 +28,16 @@ class MineNliLabels:
     """Mines NLI labels from reviewed encounters using the registered sources."""
 
     def __init__(self, sources: Sequence[NliLabelMiner] | None = None) -> None:
-        """Default to physician corrections; pass ``sources`` to add channels.
+        """Default to every decision channel there is; pass ``sources`` to narrow it.
 
         Order matters only for readability: which record survives a collision is
         decided by :data:`~nli_mining.record.SOURCE_PRECEDENCE`, not by the order
         sources happen to run in.
         """
         self._sources: tuple[NliLabelMiner, ...] = (
-            tuple(sources) if sources is not None else (PhysicianCorrectionMiner(),)
+            tuple(sources)
+            if sources is not None
+            else (PhysicianCorrectionMiner(), LlmEditorDecisionMiner())
         )
 
     def run(self, encounters: Iterable[ReviewedEncounter]) -> list[NliLabelRecord]:

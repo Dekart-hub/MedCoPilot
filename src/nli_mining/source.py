@@ -19,6 +19,7 @@ from typing import ClassVar
 
 from dialogue.dialogue import Dialogue
 from soap.correction import SoapReportCorrection
+from soap.proposal import CorrectionEditorSession
 from soap.soap import SoapReport
 
 from .record import LabelSource, NliLabelRecord
@@ -40,10 +41,16 @@ class ReviewedEncounter:
     dialogue: Dialogue
     report: SoapReport
     correction: SoapReportCorrection
+    editor_session: CorrectionEditorSession | None = None
 
     def __post_init__(self) -> None:
         if self.correction.source_report_id != self.report.id:
             raise EncounterMismatch("correction does not belong to the supplied report")
+        if (
+            self.editor_session is not None
+            and self.editor_session.correction_id != self.correction.id
+        ):
+            raise EncounterMismatch("editor session does not belong to the supplied correction")
 
 
 class NliLabelMiner(ABC):

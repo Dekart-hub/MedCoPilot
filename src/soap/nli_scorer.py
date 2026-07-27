@@ -11,12 +11,26 @@ note?", not "is each sentence traceable?" (that is what citations are for).
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
+from typing import Protocol
+
 from dialogue.dialogue import Dialogue
 from nli import VllmNliScorer
 
 from .correction import CorrectedNote
 from .scorer import ConfidenceScorer
-from .soap import SoapNote
+from .soap import SoapNote, SoapSection
+
+
+class ClaimText(Protocol):
+    """The only thing rendering needs of a claim: its text.
+
+    Structural on purpose, so an LLM-proposed claim renders through the same
+    function as a domain claim without the two sharing a base class (#96).
+    """
+
+    @property
+    def text(self) -> str: ...
 
 
 def render_dialogue(dialogue: Dialogue) -> str:
@@ -29,21 +43,30 @@ def render_dialogue(dialogue: Dialogue) -> str:
     return "\n".join(f"{turn.speaker}: {turn.text}" for turn in dialogue.turns)
 
 
-def render_note(note: SoapNote | CorrectedNote) -> str:
-    """Flatten a note into a ``Section: claims`` block, one line per non-empty section.
+def render_sections(sections: Iterable[tuple[SoapSection, Sequence[ClaimText]]]) -> str:
+    """The one canonical note format: ``Section: claims``, non-empty sections only.
 
-    Accepts a doctor's :class:`~soap.correction.CorrectedNote` as well as a
-    generated note: offline label mining (#11/T35) renders both sides of an edit
-    through *this* function, so a mined hypothesis is byte-identical to what the
-    live scorer feeds the model. Only claim text is rendered — never ICD, never
-    citations — so two notes differing solely in coding render the same.
+    Every hypothesis the model ever sees — live or mined — is built here, so the
+    format cannot drift between scoring and corpus building. Only claim text is
+    rendered: never ICD, never citations, so two notes differing solely in
+    coding render identically (see :mod:`nli_mining.record` for what that
+    implies for the assessment stream).
     """
     lines = [
         f"{section.value.capitalize()}: {' '.join(claim.text for claim in claims)}"
-        for section, claims in note.sections()
+        for section, claims in sections
         if claims
     ]
     return "\n".join(lines)
+
+
+def render_note(note: SoapNote | CorrectedNote) -> str:
+    """Render a generated note or a doctor's corrected one.
+
+    Both sides of an edit go through here, so offline label mining (#11/T35)
+    produces hypotheses byte-identical to what the live scorer feeds the model.
+    """
+    return render_sections(note.sections())
 
 
 class NliConfidenceScorer(ConfidenceScorer):

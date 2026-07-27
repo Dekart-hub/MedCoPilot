@@ -76,6 +76,14 @@ class SourceEvent(StrEnum):
     NOTE_DOCTOR_ADDED = "note_doctor_added"
     ASSESSMENT_ICD_CHANGED = "assessment_icd_changed"
 
+    # LLM-editor decisions, per operation (T40, story #12).
+    LLM_UPDATE_ACCEPTED = "llm_update_accepted"
+    LLM_UPDATE_REJECTED = "llm_update_rejected"
+    LLM_ADD_ACCEPTED = "llm_add_accepted"
+    LLM_ADD_REJECTED = "llm_add_rejected"
+    LLM_DELETE_ACCEPTED = "llm_delete_accepted"
+    LLM_DELETE_REJECTED = "llm_delete_rejected"
+
 
 # Cross-source precedence, most authoritative first. Ordered by how directly the
 # human ruled on the exact content: a doctor's own verified version outranks the

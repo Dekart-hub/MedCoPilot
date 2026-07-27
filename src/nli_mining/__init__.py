@@ -3,6 +3,7 @@
 See ``README.md`` in this package. Nothing here trains, scores or calls a model.
 """
 
+from .llm_editor import LlmEditorDecisionMiner
 from .miner import MineNliLabels, deduplicate
 from .physician import PhysicianCorrectionMiner
 from .record import (
@@ -25,6 +26,7 @@ __all__ = [
     "Granularity",
     "LabelSource",
     "LabelWeight",
+    "LlmEditorDecisionMiner",
     "MineNliLabels",
     "NliLabel",
     "NliLabelMiner",

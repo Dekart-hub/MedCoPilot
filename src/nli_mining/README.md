@@ -60,6 +60,34 @@ The pair is emitted whenever the coding changed, not only when the prose was
 untouched, so the signal survives an edit that changed both. The streams stay
 separate either way.
 
+## LLM-editor decisions (T40, source `llm_editor`)
+
+Mined from the story-#12 durable proposal log. Decisions are read **per
+operation**, never per proposal: a doctor may accept one operation and reject
+the next, and a proposal-level verdict would smear them together.
+
+| Doctor's decision | Label | Weight |
+|---|---|---|
+| accepted an update | before `not_entailment`, proposed `entailment` (pair) | hard |
+| accepted an add | `entailment` | hard |
+| accepted a delete | `not_entailment` | **soft** |
+| rejected an update | before `entailment`, proposed `not_entailment` (pair) | hard |
+| rejected an add | `not_entailment` | hard |
+| rejected a delete | the kept note `entailment` | hard |
+
+This source is richer than physician corrections in one respect: it records the
+**rejected variant**, text the correction aggregate never stores because it was
+never applied.
+
+### Two things that are not verdicts
+
+- **Pending** operations — the doctor has not decided yet.
+- **Auto-rejects.** When a doctor edits the correction by hand, the active
+  proposal's pending operations are rejected automatically and stamped
+  `AUTO_REJECT_DOCTOR_EDIT` (`"doctor_edit"`). That marks the proposal *stale*,
+  not wrong: the doctor never looked at it. Mining them would put labels in the
+  corpus that nobody ever gave, so they are skipped.
+
 ## Deduplication
 
 Records are keyed by **clinical event** — the training pair itself: granularity,
@@ -95,7 +123,14 @@ all encounters.
 from nli_mining import MineNliLabels, ReviewedEncounter
 
 records = MineNliLabels().run(
-    [ReviewedEncounter(dialogue=dialogue, report=report, correction=correction)]
+    [
+        ReviewedEncounter(
+            dialogue=dialogue,
+            report=report,
+            correction=correction,
+            editor_session=session,  # optional: omit and only physician labels are mined
+        )
+    ]
 )
 ```
 
