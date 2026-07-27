@@ -88,6 +88,25 @@ never applied.
   not wrong: the doctor never looked at it. Mining them would put labels in the
   corpus that nobody ever gave, so they are skipped.
 
+## EHR publication (T41, source `publication`)
+
+Mined from the **immutable snapshot** of what was released to the record, not
+from the live aggregates: a snapshot is hash-addressed and carries its own
+dialogue turns, notes and lineage.
+
+| Publication fact | Label | Weight |
+|---|---|---|
+| a note was released | `entailment` | hard |
+| an original was superseded | `not_entailment` | hard |
+| an original never made it | `not_entailment` | **soft** |
+
+Only a **delivered** publication is mined; one still awaiting delivery has not
+reached the record yet, and will be picked up by a later run.
+
+Weights deliberately match the physician source. Publication raises the
+*authority* of a label, not its meaning — a note dropped before release is still
+only weak evidence against itself.
+
 ## Deduplication
 
 Records are keyed by **clinical event** — the training pair itself: granularity,
@@ -99,11 +118,11 @@ ids. Two consequences:
 - when two sources disagree about the same note content, one wins instead of
   both contradictory labels reaching the corpus.
 
-Precedence is `physician` → `publication` → `llm_editor`, ordered by how
-directly the human ruled on that exact content: a doctor's own verified version
-outranks the release of that version to the record, which outranks a verdict
-passed on a machine-proposed variant. Within one source, a hard label outranks a
-soft one.
+Precedence is `publication` → `physician` → `llm_editor`, ordered by the
+strength of the human commitment behind the label: releasing a note into the
+patient's permanent record is a firmer statement than verifying it in the app,
+which is firmer than a verdict passed on a machine-proposed variant. Within one
+source, a hard label outranks a soft one.
 
 If deduplication removes one half of a pair, the survivor keeps its label but
 loses its `pair_id`: a pair id promises exactly two records, and a valid
@@ -128,12 +147,57 @@ records = MineNliLabels().run(
             dialogue=dialogue,
             report=report,
             correction=correction,
-            editor_session=session,  # optional: omit and only physician labels are mined
+            editor_session=session,   # optional
+            publication=publication,  # optional
         )
     ]
 )
 ```
 
-`MineNliLabels` is extensible by source: pass `sources=[...]` to add a channel.
-Every miner is pure — an encounter in, records out, no database, no model, no
-wall clock — which is what makes it testable from fixtures and safe to re-run.
+`MineNliLabels` is extensible by source: pass `sources=[...]` to narrow or add a
+channel. Every miner is pure — an encounter in, records out, no database, no
+model, no wall clock — which is what makes it testable from fixtures and safe to
+re-run.
+
+## Building the corpus
+
+```python
+from nli_mining import build_corpus, export_corpus
+
+corpus = build_corpus(records)          # split by dialogue + manifest
+export_corpus(corpus, Path("data/nli_corpus"))
+```
+
+Or end to end against the database:
+
+```bash
+DATABASE_URL=postgresql+asyncpg://... PYTHONPATH=src \
+    uv run python scripts/mine_nli_corpus.py --out data/nli_corpus
+```
+
+That writes `train.jsonl` / `validation.jsonl` / `test.jsonl` (empty splits are
+skipped) plus `manifest.json`, into a **gitignored** directory: a corpus is
+derived data and, mined from clinical dialogue, is not something to commit.
+
+### The split is by dialogue, never by record
+
+Records of one encounter share a premise, and the two halves of an edit differ
+by a few words. Splitting per record would put those on both sides of the
+train/test line and the evaluation would be measuring memorisation.
+
+Assignment hashes the dialogue id rather than shuffling, which buys two things:
+re-running yields the identical split, and **adding dialogues leaves the
+existing ones where they were** — the corpus can grow without silently
+invalidating every metric measured against the previous version.
+
+### The manifest
+
+Carries the schema version, a content hash, per-source / per-event / per-label /
+per-weight / per-granularity / per-split counts, dialogue counts per split, the
+number of pairs, and both standing warnings (selection bias, and that no model
+was trained to produce any of it).
+
+It has **no timestamp** on purpose: a manifest that changed every run would make
+re-mining look like a new corpus. The content hash identifies it instead, and it
+ignores input order, so two runs over the same data produce byte-identical
+files.
