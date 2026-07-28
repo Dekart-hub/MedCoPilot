@@ -112,6 +112,92 @@ def test_every_claim_cites_a_real_turn() -> None:
         assert all(citation.turn_id in turn_ids for citation in claim.citations)
 
 
+def test_multi_speaker_encounter_keeps_every_speaker_addressable() -> None:
+    # A real consultation is not always a doctor/patient duet: a nurse, a
+    # relative or an interpreter can speak too. Speakers are free-form rather
+    # than a two-valued enum, and the transcript the model sees must label each
+    # turn with its own speaker so a claim can cite the third party directly.
+    dialogue = Dialogue.start()
+    dialogue.add_turn("patient", "I've had a headache for three days.")
+    dialogue.add_turn("nurse", "Blood pressure is 140 over 90.")
+    dialogue.add_turn("interpreter", "She says the pain is worse at night.")
+    dialogue.add_turn("doctor", "Likely tension headache; ibuprofen as needed.")
+
+    assert [turn.speaker for turn in dialogue.turns] == [
+        "patient",
+        "nurse",
+        "interpreter",
+        "doctor",
+    ]
+
+    note_payload: dict[str, Any] = {
+        "subjective": [
+            {"text": "Headache for three days.", "turn_index": 1, "quote": None},
+            # Grounded in the interpreter's turn, not the patient's.
+            {"text": "Pain is worse at night.", "turn_index": 3, "quote": None},
+        ],
+        "objective": [{"text": "Blood pressure 140/90.", "turn_index": 2, "quote": None}],
+        "assessment": [{"text": "Tension headache.", "turn_index": 4, "quote": None}],
+        "plan": [{"text": "Ibuprofen as needed.", "turn_index": 4, "quote": None}],
+    }
+    client = FakeLlmClient(problems=["Headache"], note_payload=note_payload)
+
+    report = _extract(client, dialogue)
+
+    turn_id_by_index = {index: turn.id for index, turn in enumerate(dialogue.turns, start=1)}
+    note = report.notes[0]
+    assert [claim.text for claim in note.subjective] == [
+        "Headache for three days.",
+        "Pain is worse at night.",
+    ]
+    # Each claim resolves to the turn it was cited against, across four speakers.
+    assert note.subjective[1].citations[0].turn_id == turn_id_by_index[3]
+    assert note.objective[0].citations[0].turn_id == turn_id_by_index[2]
+    assert note.assessment[0].citations[0].turn_id == turn_id_by_index[4]
+
+    # Every speaker reaches the model labelled, so it can attribute correctly.
+    note_prompts = [call for call in client.calls if call == "note"]
+    assert note_prompts
+
+
+def test_multi_speaker_transcript_labels_each_turn_for_the_model() -> None:
+    dialogue = Dialogue.start()
+    dialogue.add_turn("patient", "I've had a headache for three days.")
+    dialogue.add_turn("nurse", "Blood pressure is 140 over 90.")
+    dialogue.add_turn("caregiver", "He forgets his evening dose.")
+
+    captured: list[str] = []
+
+    class CapturingClient(FakeLlmClient):
+        async def complete_json(
+            self, *, instructions: str, prompt: str, schema: dict[str, Any]
+        ) -> dict[str, Any]:
+            captured.append(prompt)
+            return await super().complete_json(
+                instructions=instructions, prompt=prompt, schema=schema
+            )
+
+    _extract(
+        CapturingClient(
+            problems=["Headache"],
+            note_payload={
+                "subjective": [
+                    {"text": "Headache for three days.", "turn_index": 1, "quote": None}
+                ],
+                "objective": [],
+                "assessment": [],
+                "plan": [],
+            },
+        ),
+        dialogue,
+    )
+
+    rendered = "\n".join(captured)
+    assert "[1] patient:" in rendered
+    assert "[2] nurse:" in rendered
+    assert "[3] caregiver:" in rendered
+
+
 def test_ungrounded_claims_are_dropped() -> None:
     payload = {
         "subjective": [{"text": "grounded", "turn_index": 1, "quote": None}],

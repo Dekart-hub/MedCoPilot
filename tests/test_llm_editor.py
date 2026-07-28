@@ -299,6 +299,78 @@ def test_replace_plan_keeps_full_replacement_semantics() -> None:
     assert [claim.text for claim in operation.content.plan] == ["Return in three days."]
 
 
+def test_whole_note_rewrite_cannot_drop_statements_the_request_left_alone() -> None:
+    # The destructive shape seen live: asked to make one fact explicit, the model
+    # returns a whole note holding only that fact. Nothing in the request asked
+    # for the presenting complaint or the vitals to go, so they must survive.
+    report, correction, session = _fixtures()
+    correction.notes[0].subjective.append(_claim("Shortness of breath."))
+    correction.notes[0].objective.append(_claim("Temperature is 38.6 C."))
+    payload = _payload(
+        _update(
+            1,
+            _content(
+                subjective=[_claim_out("Allergy to penicillin.")],
+                objective=[_claim_out("Allergy to penicillin.")],
+            ),
+        )
+    )
+
+    draft = _propose(
+        _agent(FakeLlmClient(payload)),
+        _context(report, correction, session),
+        request="Make the penicillin allergy explicit, preserving every unrelated statement.",
+    )
+
+    operation = draft.operations[0]
+    assert isinstance(operation, UpdateNoteOperation)
+    assert [claim.text for claim in operation.content.subjective] == [
+        "Headache for three days.",
+        "Shortness of breath.",
+        "Allergy to penicillin.",
+    ]
+    assert [claim.text for claim in operation.content.objective] == [
+        "Temperature is 38.6 C.",
+        "Allergy to penicillin.",
+    ]
+
+
+def test_restated_claim_supersedes_in_place_rather_than_duplicating() -> None:
+    report, correction, session = _fixtures()
+    payload = _payload(
+        _update(1, _content(subjective=[_claim_out("Headache for three days, now throbbing.")]))
+    )
+
+    draft = _propose(
+        _agent(FakeLlmClient(payload)),
+        _context(report, correction, session),
+        request="Note that the headache is throbbing.",
+    )
+
+    operation = draft.operations[0]
+    assert isinstance(operation, UpdateNoteOperation)
+    assert [claim.text for claim in operation.content.subjective] == [
+        "Headache for three days, now throbbing."
+    ]
+
+
+def test_generated_claims_are_stored_in_clinical_record_voice() -> None:
+    report, correction, session = _fixtures()
+    payload = _payload(
+        _update(1, {"plan": [_claim_out("Doctor orders a chest X-ray.", turn_index=2)]})
+    )
+
+    draft = _propose(
+        _agent(FakeLlmClient(payload)),
+        _context(report, correction, session),
+        request="Replace Note 1 Plan with the imaging order.",
+    )
+
+    operation = draft.operations[0]
+    assert isinstance(operation, UpdateNoteOperation)
+    assert [claim.text for claim in operation.content.plan] == ["Chest X-ray."]
+
+
 def test_explicit_edit_request_cannot_create_an_extra_note() -> None:
     report = _report()
     report.notes.pop()
