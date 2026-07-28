@@ -183,7 +183,9 @@ def _build(
     weight: LabelWeight,
     event: SourceEvent,
     note_group_id: str,
-) -> NliLabelRecord:
+) -> NliLabelRecord | None:
+    if not hypothesis.strip():
+        return None
     return NliLabelRecord(
         premise=context.premise,
         hypothesis=hypothesis,
@@ -199,7 +201,7 @@ def _build(
     )
 
 
-def _maybe(*records: NliLabelRecord) -> list[NliLabelRecord]:
+def _maybe(*records: NliLabelRecord | None) -> list[NliLabelRecord]:
     """Drop records whose hypothesis rendered empty — an empty note teaches nothing."""
-    kept = [record for record in records if record.hypothesis.strip()]
+    kept = [record for record in records if record is not None]
     return kept if len(kept) == len(records) else []

@@ -103,6 +103,10 @@ SOURCE_PRECEDENCE: tuple[LabelSource, ...] = (
 )
 
 
+class InvalidRecord(Exception):
+    """Raised when a record would not be usable as a training pair."""
+
+
 @dataclass(frozen=True, slots=True)
 class SelectionBias:
     """Why this record exists at all — the sampling filter behind the label.
@@ -140,6 +144,21 @@ class NliLabelRecord:
     note_group_id: str
     selection_bias: SelectionBias
     pair_id: str | None = None
+
+    def __post_init__(self) -> None:
+        """Reject a record that could not serve as a training pair.
+
+        The type checker already guarantees the enums; what it cannot see is
+        that every identifier and both sides of the pair are ``str``, so a blank
+        one — or a field left unset and defaulted to ``""`` — would type-check
+        cleanly and land in the corpus as an unusable row. Enforced here so a
+        record is valid by construction, wherever it was built.
+        """
+        for name in ("premise", "hypothesis", "dialogue_id", "report_id", "note_group_id"):
+            if not str(getattr(self, name)).strip():
+                raise InvalidRecord(f"{name} must not be blank")
+        if self.pair_id is not None and not self.pair_id.strip():
+            raise InvalidRecord("pair_id must be a real id or absent, never blank")
 
     def event_key(self) -> str:
         """Identity of the *clinical event* this record describes.

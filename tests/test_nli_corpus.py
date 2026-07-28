@@ -9,6 +9,7 @@ import pytest
 
 from nli_mining import (
     Granularity,
+    InvalidRecord,
     InvalidSplitRatios,
     LabelSource,
     LabelWeight,
@@ -242,3 +243,39 @@ def test_re_export_is_byte_identical(tmp_path: Path) -> None:
     second = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
 
     assert first == second
+
+
+# --- record validation ------------------------------------------------------ #
+
+
+@pytest.mark.parametrize(
+    "blank",
+    ["premise", "hypothesis", "dialogue_id", "report_id", "note_group_id"],
+)
+def test_a_blank_required_field_is_refused(blank: str) -> None:
+    # mypy cannot tell a real id from an empty string: every field here is str,
+    # so the guard has to be at construction.
+    fields = {
+        "premise": "patient: transcript.",
+        "hypothesis": "Subjective: Cough.",
+        "label": NliLabel.ENTAILMENT,
+        "weight": LabelWeight.HARD,
+        "granularity": Granularity.NOTE,
+        "source": LabelSource.PHYSICIAN,
+        "event": SourceEvent.NOTE_VERIFIED_UNCHANGED,
+        "dialogue_id": "dialogue-1",
+        "report_id": "report-1",
+        "note_group_id": "note-1",
+        "selection_bias": _BIAS,
+    }
+    fields[blank] = "   "
+
+    with pytest.raises(InvalidRecord, match=blank):
+        NliLabelRecord(**fields)  # type: ignore[arg-type]
+
+
+def test_a_blank_pair_id_is_refused_but_absence_is_fine() -> None:
+    assert _record(pair_id=None).pair_id is None
+
+    with pytest.raises(InvalidRecord):
+        _record(pair_id="  ")
