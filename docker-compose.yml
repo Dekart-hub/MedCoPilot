@@ -41,7 +41,10 @@ services:
       # container port on the compose network, not the host publish mapping.
       # VLLM_API_KEY (if the server is launched with one) is read from .env.
       VLLM_BASE_URL: http://vllm:8000/v1
-      MODEL_ID: google/medgemma-4b-it
+      # Must match the checkpoint `vllm` serves — the NLI groundedness scorer
+      # also derives its tokenizer from this id when NLI_TOKENIZER_ID is unset,
+      # so a mismatch silently scores against the wrong vocabulary.
+      MODEL_ID: ${MEDGEMMA_MODEL:-google/medgemma-4b-it}
     ports:
       - "8000:8000"
     env_file:
@@ -79,8 +82,11 @@ services:
     profiles:
       - gpu
     command:
+      # Kept in one variable with the app's MODEL_ID so both always move
+      # together. Override to try another checkpoint, e.g.
+      # `MEDGEMMA_MODEL=google/medgemma-1.5-4b-it docker compose ... up -d`.
       - --model
-      - google/medgemma-4b-it
+      - ${MEDGEMMA_MODEL:-google/medgemma-4b-it}
       - --host
       - "0.0.0.0"
       - --port
@@ -93,11 +99,31 @@ services:
       - "20"
     environment:
       HF_TOKEN: ${HF_TOKEN:-}
-      HF_HOME: /root/.cache/huggingface
+      # The checkpoint cache is bind-mounted from the host (see `volumes`), so
+      # keep HF_HOME off root's home; HOME follows it because torch and triton
+      # put their compile caches under $HOME and would otherwise hit /root.
+      HF_HOME: /hf
+      HOME: /hf
+      # uid 1000 has no /etc/passwd entry in this image, and torch calls
+      # getpass.getuser() at import time to name its cache directory. That
+      # reads USER before falling back to pwd, so setting it avoids a
+      # `KeyError: getpwuid(): uid not found` before vLLM even starts.
+      USER: vllm
+      # Pin the compile caches explicitly instead of letting them derive from
+      # HOME, so they stay namespaced and user-owned rather than under /root.
+      TORCHINDUCTOR_CACHE_DIR: /hf/.torchinductor
+      TRITON_CACHE_DIR: /hf/.triton
     ports:
       - "8001:8000"
+    # Run as the host user that owns the cache directory. The image defaults to
+    # root, which is what made the existing checkpoint root-owned; this keeps
+    # anything vLLM writes readable and removable without sudo.
+    user: "${HF_CACHE_UID:-1000}:${HF_CACHE_GID:-1000}"
     volumes:
-      - vllm-cache:/root/.cache/huggingface
+      # Reuse the host Hugging Face cache instead of an opaque root-owned named
+      # volume: `google/medgemma-4b-it` is already there, so the ~8 GB gated
+      # download is skipped entirely. Override HF_CACHE_DIR to relocate it.
+      - ${HF_CACHE_DIR:-~/.cache/huggingface}:/hf
     # vLLM's workers exchange tensors over shared memory; the host IPC namespace
     # avoids the default 64 MB /dev/shm limit that otherwise stalls model load.
     ipc: host
@@ -123,4 +149,3 @@ services:
 
 volumes:
   postgres-data:
-  vllm-cache:

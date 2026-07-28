@@ -1,0 +1,34 @@
+# Demo overlay: wires the app to the local HAPI FHIR mock for a full run-through.
+#
+# The defaults in `docker-compose.yml` keep the app self-contained (bundled JSON
+# EHR context, publication dispatcher off) so the base stack starts without any
+# external service. This overlay is what the README's demo sections assume:
+# grounding on the live FHIR patient and durable publication actually dispatching.
+#
+# Values here land in the service's `environment:`, which takes precedence over
+# `env_file: .env`, so the demo is reproducible regardless of local .env drift.
+#
+#   docker compose -f docker-compose.yml -f compose.mock-ehr.yml -f compose.demo.yml \
+#       --profile gpu up -d
+
+services:
+  app:
+    environment:
+      # The README's demo section suggests `fhir` here, to ground extraction on
+      # the selected live FHIR patient. Measured on this branch it is worse:
+      # MedGemma copies the injected demographic header into the note, so
+      # `subjective` comes back as "Patient: Alexey Petrov; born 1990-04-12;
+      # gender male" and the patient's actual complaints are dropped. Under
+      # `mock` the same dialogue extracts its complaints correctly, so the demo
+      # stays on `mock`. FHIR *publication* and the UI's read-only patient
+      # history are unaffected — they do not read this setting.
+      EHR_CONTEXT_SOURCE: mock
+      # `mock-ehr` resolves on the shared compose network; the host-facing
+      # equivalent is http://localhost:8080/fhir.
+      FHIR_BASE_URL: http://mock-ehr:8080/fhir
+      # Without the dispatcher a requested publication stays pending forever, so
+      # the demo would never reach the `published` state.
+      FHIR_DISPATCHER_ENABLED: "true"
+    depends_on:
+      mock-ehr:
+        condition: service_started
