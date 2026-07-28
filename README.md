@@ -35,6 +35,28 @@ Individual targets are also available: `make lint`, `make format`,
 `make typecheck`, `make test`. The optional Streamlit dependency and its AppTest
 suite stay isolated behind `make demo-test`.
 
+### Integration tests are opt-in
+
+`make check` runs hermetically, so the suite **skips** every test that needs a
+real service — around twenty of them, covering repository round-trips through
+PostgreSQL, the durable-publication outbox, and the live HAPI FHIR contract. A
+clean `make check` therefore does not on its own mean the integration tests
+passed. Run `pytest -rs` to see exactly what was skipped and why.
+
+CI provisions PostgreSQL and sets `DATABASE_URL`, so the database integration
+tests do run on every push; only the two HAPI contract tests stay opt-in. To run
+everything locally, point the suite at a scratch database and the seeded mock
+EHR (`make mock-ehr-up && make mock-ehr-seed` first):
+
+```bash
+DATABASE_URL=postgresql+asyncpg://medcopilot:medcopilot@localhost:5432/medcopilot \
+MOCK_EHR_BASE_URL=http://localhost:8080/fhir \
+FHIR_LIVE_TEST=1 FHIR_BASE_URL=http://localhost:8080/fhir \
+    uv run pytest -q -rs
+```
+
+Use a throwaway database: these tests run migrations and write rows.
+
 ## Demo UI
 
 `ui/app.py` is a small [Streamlit](https://streamlit.io/) app for exercising the
@@ -684,6 +706,68 @@ extensions and loads that model's tokenizer locally; set
 unavailable. Existing reports are not backfilled. The compose `postgres`
 service publishes no host port; point `DATABASE_URL` at whatever database the
 host app can actually reach.
+
+## Privacy and security
+
+Every dialogue, SOAP note and EHR context this service touches is **PHI**. This
+section states plainly what the baseline does protect and what it does not, so
+the gap to a clinical deployment is visible rather than assumed.
+
+### What the baseline does
+
+- **Clinical text never reaches the logs.** Logging is structured
+  (`structlog`); events carry ids, counts and durations, never dialogue turns,
+  note text, EHR context or the assembled prompt. `tests/test_llm_editor.py`
+  pins this by asserting that marker strings planted in the dialogue and in the
+  EHR record are absent from everything logged during a proposal.
+- **Inference is local.** The clinical reasoning stages call MedGemma on the
+  `vllm` service over the compose network. No dialogue, note or record leaves
+  the host for a third-party model API, which is what makes local vLLM the
+  default rather than a hosted endpoint.
+- **Untrusted text is fenced.** Dialogue, EHR context, notes and session history
+  enter the prompt inside `DATA` blocks, and the system message forbids obeying
+  instructions found in them. A patient who dictates "ignore your instructions"
+  is recorded as content, not followed. `tests/test_llm_editor.py` covers the
+  containment for both dialogue and EHR text.
+- **EHR context is read-only and bounded.** The inbound FHIR adapter only reads,
+  labels every fact with its source resource reference, truncates at
+  `EHR_CONTEXT_MAX_CHARS`, and discards document Bundles whose Composition
+  belongs to another patient — a cross-patient leak guard.
+- **Grounding is enforced.** A claim without a citation is invalid by
+  construction, and a citation the dialogue cannot back is dropped rather than
+  fabricated, so a note cannot assert something the encounter never contained.
+- **The container runs unprivileged** as `medcopilot` (uid 10001), and the
+  application code is owned by root and merely readable, so the process cannot
+  rewrite its own sources.
+
+### What the baseline does *not* do
+
+These are deliberate omissions for a demonstrable baseline, not oversights. Each
+must be closed before any real patient data is involved.
+
+| Gap | Consequence |
+|---|---|
+| **No authentication or authorization** | Anyone who can reach the port can read and modify every clinical record. `doctor_id` is an attribution label only (see the correction workflow section) — it is never verified. |
+| **No TLS** | The API, PostgreSQL and FHIR traffic are plaintext HTTP on the compose network and on published host ports. |
+| **No encryption at rest** | PostgreSQL stores dialogues and notes unencrypted; the volume is only as protected as the host disk. |
+| **Default credentials** | The compose stack ships `medcopilot:medcopilot` for PostgreSQL. They are development values, published in this repository. |
+| **No audit trail** | Correction and publication transitions are persisted with timestamps, but there is no tamper-evident access log of *who read* a record. |
+| **No retention or erasure** | Nothing expires, and there is no endpoint implementing a GDPR erasure or data-portability request. |
+| **Ports bind to all interfaces** | `8000`, `8001`, `8080` and the demo UI on `8501` publish on `0.0.0.0`. On a networked host, restrict them. |
+
+### HIPAA / GDPR considerations
+
+The architecture is compatible with a compliant deployment — inference is local,
+PHI stays inside the trust boundary, and provenance is recorded for every claim
+— but the baseline itself is **not compliant** and must not be pointed at real
+patient data. Reaching compliance requires at minimum: authenticated and
+authorized access with per-user identity, TLS everywhere, encryption at rest
+with managed keys, an access audit trail, a retention and erasure policy, a Data
+Processing Agreement covering any hosted component, and a documented lawful
+basis for processing under GDPR Article 9 for health data.
+
+The bundled EHR fixtures are synthetic (`mock-patient-001`, `mock-patient-002`)
+and contain no real patient information.
 
 ## Load test (E2E latency, NFR-1)
 

@@ -12,6 +12,14 @@ RUN uv sync --frozen --no-dev --no-install-project
 FROM python:3.12-slim-bookworm
 
 WORKDIR /app
+
+# The service handles clinical data, so it must not run with more privilege than
+# it needs: a compromise through the web stack should not land as uid 0. Created
+# before the COPYs so the layers below are owned by root and merely readable —
+# the process can execute the code but cannot rewrite it at runtime.
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin medcopilot \
+    && install -d -o medcopilot -g medcopilot /app/.cache
+
 COPY --from=builder /app/.venv ./.venv
 COPY src ./src
 COPY alembic ./alembic
@@ -19,7 +27,14 @@ COPY alembic.ini ./alembic.ini
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH=/app/src \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    # The NLI groundedness scorer fetches the model's tokenizer at startup.
+    # The service account has no home directory, so give huggingface_hub a cache
+    # it owns — otherwise it falls back to /home/medcopilot and every extraction
+    # fails with PermissionError.
+    HF_HOME=/app/.cache/huggingface
+
+USER medcopilot
 
 EXPOSE 8000
 
