@@ -14,6 +14,7 @@ from __future__ import annotations
 from dialogue.dialogue import Dialogue
 from nli import VllmNliScorer
 
+from .correction import CorrectedNote
 from .scorer import ConfidenceScorer
 from .soap import SoapNote
 
@@ -28,8 +29,15 @@ def render_dialogue(dialogue: Dialogue) -> str:
     return "\n".join(f"{turn.speaker}: {turn.text}" for turn in dialogue.turns)
 
 
-def render_note(note: SoapNote) -> str:
-    """Flatten a note into a ``Section: claims`` block, one line per non-empty section."""
+def render_note(note: SoapNote | CorrectedNote) -> str:
+    """Flatten a note into a ``Section: claims`` block, one line per non-empty section.
+
+    Accepts a doctor's :class:`~soap.correction.CorrectedNote` as well as a
+    generated note: offline label mining (#11/T35) renders both sides of an edit
+    through *this* function, so a mined hypothesis is byte-identical to what the
+    live scorer feeds the model. Only claim text is rendered — never ICD, never
+    citations — so two notes differing solely in coding render the same.
+    """
     lines = [
         f"{section.value.capitalize()}: {' '.join(claim.text for claim in claims)}"
         for section, claims in note.sections()
