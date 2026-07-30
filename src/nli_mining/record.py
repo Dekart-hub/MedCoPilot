@@ -25,6 +25,7 @@ import hashlib
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 # Bumped whenever the record shape changes; exported in the T41 manifest so a
 # consumer can tell which schema produced a corpus file.
@@ -84,16 +85,26 @@ class SourceEvent(StrEnum):
     LLM_DELETE_ACCEPTED = "llm_delete_accepted"
     LLM_DELETE_REJECTED = "llm_delete_rejected"
 
+    # EHR publication (T41, story #9).
+    PUBLISHED_NOTE = "published_note"
+    PUBLISHED_SUPERSEDED_ORIGINAL = "published_superseded_original"
+    PUBLISHED_DROPPED_ORIGINAL = "published_dropped_original"
 
-# Cross-source precedence, most authoritative first. Ordered by how directly the
-# human ruled on the exact content: a doctor's own verified version outranks the
-# release of that version to the record, which outranks a verdict passed on a
-# machine-proposed variant. Consumed by the deduplicator [#96][#97].
+
+# Cross-source precedence, most authoritative first. Ordered by the strength of
+# the human commitment behind the label: releasing a note into the patient's
+# permanent record is a firmer statement than verifying it in the app, which is
+# firmer than a verdict passed on a machine-proposed variant. Consumed by the
+# deduplicator [#96][#97].
 SOURCE_PRECEDENCE: tuple[LabelSource, ...] = (
-    LabelSource.PHYSICIAN,
     LabelSource.PUBLICATION,
+    LabelSource.PHYSICIAN,
     LabelSource.LLM_EDITOR,
 )
+
+
+class InvalidRecord(Exception):
+    """Raised when a record would not be usable as a training pair."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +145,21 @@ class NliLabelRecord:
     selection_bias: SelectionBias
     pair_id: str | None = None
 
+    def __post_init__(self) -> None:
+        """Reject a record that could not serve as a training pair.
+
+        The type checker already guarantees the enums; what it cannot see is
+        that every identifier and both sides of the pair are ``str``, so a blank
+        one — or a field left unset and defaulted to ``""`` — would type-check
+        cleanly and land in the corpus as an unusable row. Enforced here so a
+        record is valid by construction, wherever it was built.
+        """
+        for name in ("premise", "hypothesis", "dialogue_id", "report_id", "note_group_id"):
+            if not str(getattr(self, name)).strip():
+                raise InvalidRecord(f"{name} must not be blank")
+        if self.pair_id is not None and not self.pair_id.strip():
+            raise InvalidRecord("pair_id must be a real id or absent, never blank")
+
     def event_key(self) -> str:
         """Identity of the *clinical event* this record describes.
 
@@ -153,3 +179,29 @@ class NliLabelRecord:
         """
         payload = " ".join((self.granularity.value, self.dialogue_id, self.hypothesis))
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def to_dict(self) -> dict[str, Any]:
+        """The record as one JSONL line's worth of plain data [#97].
+
+        Timestamps are ISO-8601 strings and every enum is its value, so a corpus
+        file is readable without importing this package.
+        """
+        reviewed_at = self.selection_bias.reviewed_at
+        return {
+            "premise": self.premise,
+            "hypothesis": self.hypothesis,
+            "label": self.label.value,
+            "weight": self.weight.value,
+            "granularity": self.granularity.value,
+            "source": self.source.value,
+            "event": self.event.value,
+            "dialogue_id": self.dialogue_id,
+            "report_id": self.report_id,
+            "note_group_id": self.note_group_id,
+            "pair_id": self.pair_id,
+            "selection_bias": {
+                "correction_status": self.selection_bias.correction_status,
+                "reviewed_by": self.selection_bias.reviewed_by,
+                "reviewed_at": None if reviewed_at is None else reviewed_at.isoformat(),
+            },
+        }

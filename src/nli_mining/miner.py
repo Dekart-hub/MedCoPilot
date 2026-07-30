@@ -20,6 +20,7 @@ from dataclasses import replace
 
 from .llm_editor import LlmEditorDecisionMiner
 from .physician import PhysicianCorrectionMiner
+from .publication import PublicationLabelMiner
 from .record import SOURCE_PRECEDENCE, LabelWeight, NliLabelRecord
 from .source import NliLabelMiner, ReviewedEncounter
 
@@ -37,7 +38,11 @@ class MineNliLabels:
         self._sources: tuple[NliLabelMiner, ...] = (
             tuple(sources)
             if sources is not None
-            else (PhysicianCorrectionMiner(), LlmEditorDecisionMiner())
+            else (
+                PhysicianCorrectionMiner(),
+                LlmEditorDecisionMiner(),
+                PublicationLabelMiner(),
+            )
         )
 
     def run(self, encounters: Iterable[ReviewedEncounter]) -> list[NliLabelRecord]:
