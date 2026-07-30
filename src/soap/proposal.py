@@ -40,11 +40,18 @@ from shared.entity import Entity
 from shared.value_objects import Id
 
 from .correction import CorrectedNote, CorrectionId, CorrectionStatus, SoapReportCorrection
-from .soap import AssessmentClaim, SoapClaim, SoapNoteId, TurnCitation
+from .soap import AssessmentClaim, SoapClaim, SoapNoteId, SoapSection, TurnCitation
 
 type SessionId = Id[CorrectionEditorSession]
 type ProposalId = Id[CorrectionProposal]
 type OperationId = Id[ProposalOperation]
+
+# Reason stamped on operations auto-rejected because the doctor edited the
+# correction by hand instead of deciding them. It marks a *stale* proposal, not
+# a verdict on its content: the doctor never looked at it. Offline label mining
+# (#96) has to tell the two apart, so the marker lives here rather than as a
+# literal in the route that writes it.
+AUTO_REJECT_DOCTOR_EDIT = "doctor_edit"
 
 
 class OperationType(StrEnum):
@@ -128,6 +135,20 @@ class ProposedNote:
     objective: list[ProposedClaim] = field(default_factory=list)
     assessment: list[ProposedClaim] = field(default_factory=list)
     plan: list[ProposedClaim] = field(default_factory=list)
+
+    def sections(self) -> list[tuple[SoapSection, Sequence[ProposedClaim]]]:
+        """Ordered ``(section, claims)`` pairs — same shape as the note aggregates.
+
+        Mirrors :meth:`~soap.correction.CorrectedNote.sections` so proposed
+        content renders through the one canonical renderer rather than a
+        parallel copy of it (offline label mining, #96).
+        """
+        return [
+            (SoapSection.SUBJECTIVE, self.subjective),
+            (SoapSection.OBJECTIVE, self.objective),
+            (SoapSection.ASSESSMENT, self.assessment),
+            (SoapSection.PLAN, self.plan),
+        ]
 
 
 @dataclass(frozen=True, slots=True)

@@ -230,7 +230,9 @@ def _build(
     note_group_id: str,
     pair_id: str | None = None,
     granularity: Granularity = Granularity.NOTE,
-) -> NliLabelRecord:
+) -> NliLabelRecord | None:
+    if not hypothesis.strip():
+        return None
     return NliLabelRecord(
         premise=context.premise,
         hypothesis=hypothesis,
@@ -247,13 +249,13 @@ def _build(
     )
 
 
-def _maybe(*records: NliLabelRecord) -> list[NliLabelRecord]:
+def _maybe(*records: NliLabelRecord | None) -> list[NliLabelRecord]:
     """Drop records whose hypothesis rendered empty — an empty note teaches nothing.
 
     Applied per group, so a pair is kept only if both halves carry text: half a
     pair would leave a dangling ``pair_id``.
     """
-    kept = [record for record in records if record.hypothesis.strip()]
+    kept = [record for record in records if record is not None]
     return kept if len(kept) == len(records) else []
 
 

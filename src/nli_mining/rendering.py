@@ -16,10 +16,27 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from soap.correction import CorrectedNote
-from soap.nli_scorer import render_dialogue, render_note
+from soap.nli_scorer import render_dialogue, render_note, render_sections
+from soap.proposal import ProposedNote
 from soap.soap import AssessmentClaim, SoapNote, SoapSection
 
-__all__ = ["icd_signature", "render_assessment", "render_dialogue", "render_note"]
+__all__ = [
+    "icd_signature",
+    "render_assessment",
+    "render_dialogue",
+    "render_note",
+    "render_proposed_note",
+]
+
+
+def render_proposed_note(note: ProposedNote) -> str:
+    """Render LLM-proposed content exactly as a stored note would render.
+
+    A proposal is content the doctor ruled on, so its label needs a hypothesis
+    in the same shape as every other — same renderer, same section order (#96).
+    """
+    return render_sections(note.sections())
+
 
 type IcdSignature = tuple[tuple[str, str, str] | None, ...]
 

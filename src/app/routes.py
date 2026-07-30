@@ -55,6 +55,7 @@ from soap.editor_use_cases import (
     RejectPendingProposals,
     RejectProposalOperation,
 )
+from soap.proposal import AUTO_REJECT_DOCTOR_EDIT
 from soap.quality_use_cases import GetDialogueSoapQuality
 from soap.repository import SoapReportRepository
 from soap.serialization import (
@@ -264,7 +265,7 @@ async def get_correction(
 
 RejectPendingDep = Annotated[RejectPendingProposals, Depends(get_reject_pending_proposals)]
 
-_DOCTOR_EDIT = "doctor_edit"
+_DOCTOR_EDIT = AUTO_REJECT_DOCTOR_EDIT
 
 
 @router.put("/reports/{report_id}/correction/notes/{note_id}", tags=["corrections"])
