@@ -1,0 +1,12 @@
+{"id": "c01", "text": "essential hypertension", "gold_codes": ["I10"], "split": "smoke"}
+{"id": "c02", "text": "type 2 diabetes mellitus without complications", "gold_codes": ["E11.9"], "split": "smoke"}
+{"id": "c03", "text": "type 2 diabetes mellitus with hyperglycemia", "gold_codes": ["E11.65"], "split": "smoke"}
+{"id": "c04", "text": "type 1 diabetes", "gold_codes": ["E10.9"], "split": "smoke"}
+{"id": "c05", "text": "pneumonia", "gold_codes": ["J18.9"], "split": "smoke"}
+{"id": "c06", "text": "acute bronchitis", "gold_codes": ["J20.9"], "split": "smoke"}
+{"id": "c07", "text": "low back pain", "gold_codes": ["M54.5", "M54.50"], "split": "smoke"}
+{"id": "c08", "text": "uti", "gold_codes": ["N39.0"], "split": "smoke", "source": "abbreviation"}
+{"id": "c09", "text": "high blood pressure", "gold_codes": ["I10"], "split": "smoke", "source": "synonym"}
+{"id": "c10", "text": "qwerty zxcvbn floooby", "gold_codes": ["I10"], "split": "smoke", "source": "abstention"}
+{"id": "c11", "text": "t2dm", "gold_codes": ["E11.9", "E11.65"], "split": "smoke", "source": "abbreviation"}
+{"id": "c12", "text": "bronchopneumonia", "gold_codes": ["J18.9"], "split": "smoke", "source": "inactive-neighbour"}
